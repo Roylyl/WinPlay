@@ -116,6 +116,45 @@ async function audioDevices(request=false){
 async function save(key,value){const request=call('save',{[key]:value});pendingSaves.add(request);let r;try{r=await request}finally{pendingSaves.delete(request)}if(!r.ok)return r;config[key]=value;if(key==='theme')theme(value==='dark'||value==='system'&&(await winplay.call('state')).dark);if(key==='language')applyLanguage();return r}
 function showPage(page){document.querySelectorAll('.nav').forEach(button=>button.classList.toggle('active',button.dataset.page===page));document.querySelectorAll('.page').forEach(node=>node.hidden=node.id!==page);$('receiver-footer').hidden=page==='about'||page==='donation'}
 document.querySelectorAll('.nav').forEach(button=>button.addEventListener('click',()=>showPage(button.dataset.page)));
+function bindPeripherals(){
+  const feedback=source=>text('peripheral-feedback',running?source:'接收未启动，操作不会送达iPhone');
+  $('voice-button').addEventListener('click',()=>{winplay.input({command:'siri'});feedback('已发送语音按键')});
+  const knob=$('knob'),face=$('knob-face'),pressButton=$('knob-press');let angle=0,pressed=false,drag=null;
+  function rotate(steps){
+    if(!Number.isInteger(steps)||steps===0)return;
+    const value=Math.max(-12,Math.min(12,steps));angle=Math.max(-720,Math.min(720,angle+value*15));
+    face.style.transform='rotate('+angle+'deg)';knob.setAttribute('aria-valuenow',String(Math.round(angle/15)));
+    winplay.input({command:'knob',action:'rotate',steps:value});feedback('已发送旋钮旋转');
+  }
+  function press(down){
+    if(pressed===down)return;pressed=down;pressButton.setAttribute('aria-pressed',String(down));
+    winplay.input({command:'knob',action:'press',down});feedback(down?'已按下旋钮':'已释放旋钮');
+  }
+  $('knob-left').onclick=()=>rotate(-1);$('knob-right').onclick=()=>rotate(1);
+  knob.addEventListener('wheel',event=>{event.preventDefault();rotate(event.deltaY<0?1:-1)},{passive:false});
+  knob.addEventListener('pointerdown',event=>{
+    if(event.button!==0||drag)return;knob.setPointerCapture(event.pointerId);
+    const rect=knob.getBoundingClientRect(),x=event.clientX-rect.left-rect.width/2,y=event.clientY-rect.top-rect.height/2;
+    drag={id:event.pointerId,angle:Math.atan2(y,x),pending:0};
+  });
+  knob.addEventListener('pointermove',event=>{
+    if(!drag||drag.id!==event.pointerId)return;
+    const rect=knob.getBoundingClientRect(),next=Math.atan2(event.clientY-rect.top-rect.height/2,event.clientX-rect.left-rect.width/2);
+    let delta=(next-drag.angle)*180/Math.PI;while(delta>180)delta-=360;while(delta<-180)delta+=360;
+    drag.angle=next;drag.pending+=delta;const steps=Math.trunc(drag.pending/15);if(steps){drag.pending-=steps*15;rotate(steps)}
+  });
+  const endDrag=()=>{drag=null};knob.addEventListener('pointerup',endDrag);knob.addEventListener('pointercancel',endDrag);knob.addEventListener('lostpointercapture',endDrag);
+  knob.addEventListener('keydown',event=>{
+    if(event.key==='ArrowRight'||event.key==='ArrowUp'){event.preventDefault();rotate(1)}
+    else if(event.key==='ArrowLeft'||event.key==='ArrowDown'){event.preventDefault();rotate(-1)}
+    else if(event.key===' '||event.key==='Enter'){event.preventDefault();press(true)}
+  });
+  knob.addEventListener('keyup',event=>{if(event.key===' '||event.key==='Enter'){event.preventDefault();press(false)}});
+  pressButton.addEventListener('pointerdown',event=>{event.preventDefault();pressButton.setPointerCapture(event.pointerId);press(true)});
+  pressButton.addEventListener('pointerup',()=>press(false));pressButton.addEventListener('pointercancel',()=>press(false));
+  pressButton.addEventListener('keydown',event=>{if(event.key===' '||event.key==='Enter')press(true)});
+  pressButton.addEventListener('keyup',event=>{if(event.key===' '||event.key==='Enter')press(false)});
+}
 const donationMethods={wechat:'微信支付',alipay:'支付宝',alipayhk:'AlipayHK'};
 document.querySelectorAll('.donation-code').forEach(button=>button.addEventListener('click',()=>{
   const method=button.dataset.method;if(!Object.hasOwn(donationMethods,method))return;
@@ -196,7 +235,7 @@ winplay.on(message=>{
   $('width').oninput=$('height').oninput=()=>{$('request-pixels').textContent=($('width').value||'—')+'×'+($('height').value||'—')};
   $('width').onchange=$('height').onchange=()=>saveDisplay({width:Number($('width').value),height:Number($('height').value)});$('fullScreen').onchange=()=>saveDisplay({fullScreen:$('fullScreen').checked});$('displayId').onchange=()=>{const item=displayItems.find(d=>d.id===Number($('displayId').value));if(item){$('strictPixels').disabled=true;$('strictPixels').checked=false;for(const option of $('resolutionPreset').options)if(option.value==='native')option.disabled=true;saveDisplay({displayId:item.id})}};
   $('start').onclick=async()=>{const active=running;$('start').disabled=true;try{const saved=await Promise.all([...pendingSaves]);if(displayError){showPage('display');result('display-error',displayError);return}if(saved.some(value=>!value.ok&&value.code!=='display-save-superseded'))return;await window.winplayAudio.prepare(config);await call(active?'restart':'start')}finally{$('start').disabled=false}};$('stop').onclick=()=>call('stop');$('show-video').onclick=()=>call('show-video');
-  $('audioEnabled').checked=config.audioEnabled!==false;$('audioEnabled').onchange=()=>save('audioEnabled',$('audioEnabled').checked);$('open-auth').onclick=()=>call('open-auth');$('open-log').onclick=()=>call('open-log');
+  $('audioEnabled').checked=config.audioEnabled!==false;$('audioEnabled').onchange=()=>save('audioEnabled',$('audioEnabled').checked);$('open-auth').onclick=()=>call('open-auth');$('open-log').onclick=()=>call('open-log');bindPeripherals();
   $('autoReconnect').checked=config.autoReconnect===true;$('autoReconnect').onchange=()=>save('autoReconnect',$('autoReconnect').checked);
   $('refresh-status').onclick=async()=>{const value=await call('state');if(value.ok){text('auth-status',value.auth?'文件已就绪，等待iPhone验证':'缺少文件');logs.length=0;for(const item of value.diagnostics||[])logs.push(diagnosticLine(item));renderLogs();updateState=value.updates||updateState;renderUpdates()}};
   $('hotspot-settings').onclick=()=>call(config.wirelessMode==='lan'?'settings-location':'settings-hotspot');$('bluetooth-settings').onclick=()=>call('settings-bluetooth');$('refresh-bt').onclick=bluetooth;$('refresh-network').onclick=networks;$('refresh-displays').onclick=displays;$('refresh-audio').onclick=()=>audioDevices(true);
