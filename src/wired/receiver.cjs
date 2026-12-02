@@ -16,9 +16,11 @@ const {VideoFrameGate}=require(path.join(engine,'videoFrameGate'));
 const {FrameRateFallback}=require(path.join(engine,'frameRateFallback'));
 const {NowPlaying}=require(path.join(engine,'nowPlaying'));
 const {setIapRelayFactory}=require(path.join(engine,'relay'));
-const {closeMedia,micPacket,reportAudioTransport}=require(path.join(engine,'media'));
+const {audioStreamVolume,closeMedia,micPacket,reportAudioTransport}=require(path.join(engine,'media'));
+const {createWorkerPeripheral}=require(path.join(engine,'workerPeripheral'));
 
 const send = process.send?.bind(process);
+const peripheral=createWorkerPeripheral(message=>{if(process.connected)send?.(message)});
 const status = (text, detail='') => send?.({type:'status',status:text,detail});
 const diagnostic = (stage, detail='') => send?.({type:'diagnostic',status:`连接诊断：${stage}`,detail});
 const lifetime = new AbortController();
@@ -48,12 +50,14 @@ function stop(reason) {
   listener?.close();
   playing?.close();
   setIapRelayFactory(undefined);
-  for(const stack of sessions)stack.stop();
-  for(const link of links)link.close();
-  bridge?.child.kill();
-  closeMedia();
-  if(process.connected)send({type:'stopped'});
-  setTimeout(()=>process.exit(0),100).unref();
+  void peripheral.release().then(()=>{
+    for(const stack of sessions)stack.stop();
+    for(const link of links)link.close();
+    bridge?.child.kill();
+    closeMedia();
+    if(process.connected)send({type:'stopped'});
+    setTimeout(()=>process.exit(0),100).unref();
+  });
 }
 
 async function begin(configured) {
@@ -79,7 +83,7 @@ async function begin(configured) {
   const config={
     networkScope:scope.index,deviceName:'WinPlay',deviceId:accessoryDeviceId(identity.pubRaw),btMac:usb.mac,
     sourceVersion:'950.7.1',hevc:false,h264:true,port:17000,entertainmentSampleRate:48000,mfi:signer,
-    audioVolume:()=>settings.mediaVolume,oemLabel:'WinPlay',rightHandDrive:false,
+    audioVolume:type=>audioStreamVolume(type,settings),oemLabel:'WinPlay',rightHandDrive:false,
     icons:[256,512].map(size=>({widthPixels:size,heightPixels:size,data:fs.readFileSync(path.join(process.env.WINPLAY_RESOURCES,'icons','winplay-'+size+'.png'))})),
     main:{widthPixels:settings.width,heightPixels:settings.height,fps:settings.fps,primaryInputDevice:1,
       viewArea:{top:0,bottom:0,left:0,right:0},safeArea:{top:0,bottom:0,left:0,right:0},safeAreaDrawOutside:true}
@@ -133,6 +137,7 @@ async function begin(configured) {
       }
       const previous=[...sessions];
       sessions.clear();
+      peripheral.select();
       active=undefined;
       for(const stack of previous)stack.stop();
       handoffSent=handoffWritten=controlReached=sessionEstablished=false;
@@ -238,6 +243,7 @@ async function begin(configured) {
     stack.on('session-active',()=>{
       if(!stack.hasVerifiedSession||(active&&active!==stack)){socket.destroy();return;}
       active=stack;
+      peripheral.select(stack);
       if(!sessionEstablished){
         sessionEstablished=true;
         sessionStartedAt=Date.now();
@@ -278,6 +284,7 @@ async function begin(configured) {
     const ended=reason=>{
       sessions.delete(stack);
       if(stopping||active!==stack)return;
+      peripheral.select();
       active=undefined;
       if(!receivedVideo&&config.main.fps>60){fallback.failed();return;}
       status(receivedVideo?'有线CarPlay已断开':'iPhone结束连接，未收到视频，请重新启动接收');
@@ -320,6 +327,7 @@ async function begin(configured) {
 }
 
 process.on('message',msg=>{
+  if(peripheral.handle(msg))return;
   if(msg?.command==='start')begin(msg.settings).catch(error=>{
     if(!stopping)status('有线CarPlay启动失败',/[\u4e00-\u9fff]/.test(error.message)?error.message:'');
     stop('startup-error');
@@ -333,14 +341,8 @@ process.on('message',msg=>{
     active.sendTouches([{x:clamp(msg.x),y:clamp(msg.y),down:!!msg.down,id:0}]);
   }
   if(msg?.command==='media'&&Number.isInteger(msg.index)&&msg.index>=1&&msg.index<=5)active?.sendMedia(msg.index);
-  if(msg?.command==='siri')active?.invokeSiri();
-  if(msg?.command==='knob'&&active){
-    if(msg.action==='back')active.sendKnob({back:true});
-    if(msg.action==='press'&&typeof msg.down==='boolean')active.sendKnobSelect(msg.down);
-    if(msg.action==='rotate'&&Number.isInteger(msg.steps)&&msg.steps!==0&&Math.abs(msg.steps)<=12)active.sendKnob({wheel:msg.steps});
-  }
   if(msg?.command==='seek'&&playing&&Number.isFinite(msg.ms)&&playing.seek(msg.ms))accessory?.seek(Math.round(playing.state.positionMs));
-  if(msg?.command==='mic'&&active&&Buffer.isBuffer(msg.data))micPacket(msg.id,msg.data,msg.samples);
+  if(msg?.command==='mic'&&!stopping&&active?.hasVerifiedSession)micPacket(msg.id,msg.data,msg.samples);
   if(msg?.command==='audio'&&settings){
     settings.mediaVolume=msg.mediaVolume;
     settings.callVolume=msg.callVolume;

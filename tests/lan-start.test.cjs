@@ -1,5 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const {resolveConnectionSettings,refreshLanParameters}=require('../src/connection-settings.cjs');
+const {createPeripheralInput}=require('../src/peripheral-input.cjs');
 function receiver(readWlan,waitForNetwork=async()=>({ok:true,name:'Wi-Fi',item:{wireless:true}}),readHotspot=async()=>({ok:false})){
  const source=fs.readFileSync(require.resolve('../src/main.cjs'),'utf8');
  const config={wirelessMode:'lan',lanSsid:'Public Test',lanPassword:'public-fixture',lanChannel:6,lanNetworkInterface:'Wi-Fi',lanAccessPointMac:'02:00:00:00:00:01',targetBluetooth:'02:00:00:00:00:02'};
@@ -8,6 +9,7 @@ function receiver(readWlan,waitForNetwork=async()=>({ok:true,name:'Wi-Fi',item:{
   selectedDisplay:()=>({}),displayPixels:()=>({}),videoSize:()=>({width:1280,height:720}),validateSettings:()=>{},
   send:type=>events.push(type),updateTray:()=>{},createVideo:()=>events.push('create-video'),log:(status,detail)=>logs.push({status,detail}),
   stopped:()=>{context.running=false;events.push('stopped')},
+  peripheralInput:createPeripheralInput({sendState(){}}),
   require:()=>({waitForNetwork}),
   worker:()=>({on:()=>{},send:message=>messages.push(message)})};
  vm.createContext(context);vm.runInContext(source.slice(source.indexOf('async function start('),source.indexOf('\nfunction validateSettings(')),context);

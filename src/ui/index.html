@@ -19,7 +19,9 @@
     <button class="nav" data-page="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span data-i18n="关于">关于</span></button>
     <button class="nav" data-page="donation"><svg viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8z"/></svg><span data-i18n="捐赠">捐赠</span></button>
   </nav>
-  <div class="side-footer"><span class="dot" id="side-dot"></span><span id="side-status" data-i18n="未连接">未连接</span><small><span data-i18n="版本">版本</span><span id="version">1.3.1</span></small></div>
+  <div class="side-footer">
+    <span class="dot" id="side-dot"></span><span id="side-status" data-i18n="未连接">未连接</span>
+  </div>
 </aside>
 <main>
 <div class="settings-content">
@@ -46,7 +48,7 @@
   <h2 class="section-title" data-i18n="应用">应用</h2>
   <div class="card">
     <label class="setting-row"><span data-i18n="语言">语言</span><select id="language"><option value="system" data-i18n="跟随系统">跟随系统</option><option value="zh-Hans">简体中文</option><option value="zh-Hant">繁體中文</option><option value="en">English</option></select></label>
-    <label class="setting-row"><span data-i18n="USB接入时自动启动CarPlay">USB接入时自动启动CarPlay</span><input type="checkbox" class="switch" role="switch" id="autoStartUsb"></label>
+    <div class="setting-row"><span id="auto-start-usb-label" data-i18n="USB接入时自动启动CarPlay">USB接入时自动启动CarPlay</span><input type="checkbox" class="switch" role="switch" id="autoStartUsb" aria-labelledby="auto-start-usb-label"></div>
     <label class="setting-row"><span data-i18n="关闭主窗口时">关闭主窗口时</span><select id="closeBehavior"><option value="ask" data-i18n="每次询问">每次询问</option><option value="exit" data-i18n="退出WinPlay">退出WinPlay</option><option value="minimize" data-i18n="最小化到托盘">最小化到托盘</option></select></label>
     <label class="setting-row"><span data-i18n="外观">外观</span><select id="theme"><option value="system" data-i18n="跟随Windows">跟随Windows</option><option value="light" data-i18n="浅色">浅色</option><option value="dark" data-i18n="深色">深色</option></select></label>
   </div>
@@ -65,7 +67,7 @@
     <h2 class="section-title" data-i18n="无线网络">无线网络</h2>
     <div class="card">
       <label class="setting-row"><span data-i18n="无线模式">无线模式</span><select id="wirelessMode"><option value="hotspot" data-i18n="本机移动热点">本机移动热点</option><option value="lan" data-i18n="现有局域网">现有局域网</option></select></label>
-      <label class="setting-row"><span data-i18n="无线连接被动断开时自动重连">无线连接被动断开时自动重连</span><input id="autoReconnect" class="switch" type="checkbox" role="switch"></label>
+      <div class="setting-row"><span id="auto-reconnect-label" data-i18n="无线连接被动断开时自动重连">无线连接被动断开时自动重连</span><input id="autoReconnect" class="switch" type="checkbox" role="switch" aria-labelledby="auto-reconnect-label"></div>
       <p class="caption" data-i18n="仅在已有CarPlay连接被动断开后回连上次的iPhone。主动停止接收或断开连接时不重连。">仅在已有CarPlay连接被动断开后回连上次的iPhone。主动停止接收或断开连接时不重连。</p>
       <label class="setting-row"><span id="ssid-label" data-i18n="网络名称（SSID）">网络名称（SSID）</span><input id="ssid" maxlength="32" autocomplete="off"></label>
       <label class="setting-row"><span id="password-label" data-i18n="网络密码">网络密码</span><input id="password" type="password" maxlength="63" autocomplete="off" data-i18n-placeholder="8—63位" placeholder="8—63位"></label>
@@ -87,20 +89,19 @@
 <section id="display" class="page" hidden>
   <header><h1 data-i18n="显示">显示</h1></header>
   <h2 class="section-title" data-i18n="显示器">显示器</h2>
-  <div class="card"><label class="setting-row"><span data-i18n="显示位置">显示位置</span><div class="inline"><select id="displayId"></select><button id="refresh-displays" data-i18n="刷新">刷新</button></div></label><p id="display-limit" class="caption"></p><p class="caption" data-i18n="切换显示器后应用并重新连接。">切换显示器后应用并重新连接。</p></div>
+  <div class="card"><label class="setting-row"><span data-i18n="显示位置">显示位置</span><div class="inline"><select id="displayId"></select><button id="refresh-displays" data-i18n="刷新">刷新</button></div></label><p id="display-limit" class="caption"></p></div>
   <h2 class="section-title" data-i18n="视频分辨率">视频分辨率</h2>
   <div class="card resolution-card">
     <label class="setting-row"><span data-i18n="分辨率">分辨率</span><select id="resolutionPreset"><option value="native" data-i18n="屏幕原生像素" disabled>屏幕原生像素</option><option value="1280x720">1280×720</option><option value="1920x1080">1920×1080</option><option value="2560x1440">2560×1440</option><option value="custom" data-i18n="自定义">自定义</option></select></label>
     <div id="custom-size" hidden><label class="setting-row"><span data-i18n="宽度（像素）">宽度（像素）</span><input id="width" type="number" min="320" step="2"></label><label class="setting-row"><span data-i18n="高度（像素）">高度（像素）</span><input id="height" type="number" min="200" step="2"></label></div>
-    <label class="setting-row"><span data-i18n="严格按屏幕物理像素显示">严格按屏幕物理像素显示</span><input id="strictPixels" class="switch" type="checkbox" disabled></label>
+    <div class="setting-row"><span id="strict-pixels-label" data-i18n="严格按屏幕物理像素显示">严格按屏幕物理像素显示</span><input id="strictPixels" class="switch" type="checkbox" role="switch" aria-labelledby="strict-pixels-label" disabled></div>
     <p id="physical-pixels-status" class="caption" role="status" data-i18n="正在检测屏幕物理像素，确认后可开启严格显示。">正在检测屏幕物理像素，确认后可开启严格显示。</p>
     <div class="setting-row"><span data-i18n="请求像素">请求像素</span><span id="request-pixels" class="value">1280×720</span></div><p id="display-error" class="caption result" role="status" hidden></p><input id="fullScreen" type="checkbox" hidden>
-    <p class="caption" data-i18n="关闭时可拖动窗口边框等比例缩放；开启后固定为请求的物理像素尺寸。屏幕原生像素始终全屏显示。">关闭时可拖动窗口边框等比例缩放；开启后固定为请求的物理像素尺寸。屏幕原生像素始终全屏显示。</p>
   </div>
   <h2 class="section-title" data-i18n="流畅度">流畅度</h2>
   <div class="card">
     <label class="setting-row"><span data-i18n="最高帧率">最高帧率</span><select id="fps"><option value="30">30fps</option><option value="60">60fps</option><option value="90">90fps</option><option value="120">120fps</option></select></label>
-    <p class="caption" data-i18n="帧率为请求上限，120fps失败依次回退90、60fps。">帧率为请求上限，120fps失败依次回退90、60fps。</p><p id="fps-fallback" class="caption result" hidden></p>
+    <p id="fps-fallback" class="caption result" hidden></p>
     <details class="disclosure"><summary data-i18n="接收统计">接收统计</summary><div class="metrics"><div><small data-i18n="请求帧率">请求帧率</small><strong id="metric-request">60fps</strong></div><div><small data-i18n="本次尝试">本次尝试</small><strong id="metric-attempt">—</strong></div><div><small data-i18n="收到视频">收到视频</small><strong id="metric-received">—</strong></div><div><small data-i18n="解码输出">解码输出</small><strong id="metric-decoded">—</strong></div></div><p id="video-size" class="caption" data-i18n="等待视频尺寸">等待视频尺寸</p></details>
     <p class="caption" data-i18n="CarPlay的“智能缩放显示”可能改变界面大小，请在iPhone上调整。">CarPlay的“智能缩放显示”可能改变界面大小，请在iPhone上调整。</p>
   </div>
@@ -109,13 +110,13 @@
   <header><h1 data-i18n="音频">音频</h1></header>
   <h2 class="section-title" data-i18n="CarPlay声音">CarPlay声音</h2>
   <div class="card">
-    <label class="setting-row"><span data-i18n="播放iPhone音频">播放iPhone音频</span><input id="audioEnabled" class="switch" type="checkbox" checked></label>
+    <div class="setting-row"><span id="audio-enabled-label" data-i18n="播放iPhone音频">播放iPhone音频</span><input id="audioEnabled" class="switch" type="checkbox" role="switch" aria-labelledby="audio-enabled-label" checked></div>
     <label class="slider-label"><span class="slider-name" data-i18n="媒体音量">媒体音量</span><input id="mediaVolume" type="range" min="0" max="100" value="100"><output id="media-label" for="mediaVolume">100%</output></label>
     <label class="slider-label"><span class="slider-name" data-i18n="通话音量">通话音量</span><input id="callVolume" type="range" min="0" max="100" value="100"><output id="call-label" for="callVolume">100%</output></label>
     <label class="setting-row"><span data-i18n="输出设备">输出设备</span><select id="outputDevice"><option value="" data-i18n="系统默认设备">系统默认设备</option></select></label>
     <label class="setting-row"><span data-i18n="输入设备">输入设备</span><select id="inputDevice"><option value="" data-i18n="系统默认设备">系统默认设备</option></select></label>
     <div class="setting-row"><span data-i18n="音乐传输格式">音乐传输格式</span><span id="actual-media-format" class="value" data-i18n="等待iPhone协商">等待iPhone协商</span></div>
-    <div class="actions"><button id="refresh-audio" data-i18n="刷新设备">刷新设备</button></div><p class="caption" data-i18n="音量实时生效。设备切换后应用并重新连接，麦克风使用需要系统授权。">音量实时生效。设备切换后应用并重新连接，麦克风使用需要系统授权。</p>
+    <div class="actions"><button id="refresh-audio" data-i18n="刷新设备">刷新设备</button></div>
   </div>
   <h2 class="section-title" data-i18n="正在播放">正在播放</h2>
   <div class="card"><div class="now-playing"><img id="artwork" alt="专辑封面" data-i18n-alt="专辑封面" hidden><div><strong id="track-title" data-i18n="等待iPhone上报媒体信息">等待iPhone上报媒体信息</strong><p id="track-artist"></p></div></div><input id="seek" type="range" min="0" max="1" value="0" disabled><div class="row"><small id="progress">00:00 / 00:00</small><div class="actions"><button id="previous" data-i18n="上一首">上一首</button><button id="playpause" data-i18n="播放/暂停">播放/暂停</button><button id="next" data-i18n="下一首">下一首</button></div></div></div>
@@ -140,11 +141,11 @@
     <div class="peripheral-knob-row">
       <div id="knob" class="knob" role="group" tabindex="0" data-i18n-aria="旋钮" aria-label="旋钮"><span id="knob-face" class="knob-face" aria-hidden="true"><span class="knob-mark"></span></span></div>
       <div class="peripheral-copy">
-        <div class="actions"><button id="knob-left" type="button" data-i18n="逆时针一步">逆时针一步</button><button id="knob-right" type="button" data-i18n="顺时针一步">顺时针一步</button><button id="knob-press" type="button" data-i18n="旋钮按压">旋钮按压</button></div>
-        <label class="setting-row knob-wheel-setting"><span data-i18n="鼠标滚轮代替旋钮">鼠标滚轮代替旋钮</span><input class="switch" id="wheelAsKnob" type="checkbox" role="switch" aria-controls="knob-wheel-directions" checked></label>
+        <div class="actions"><button id="knob-left" type="button" data-i18n="逆时针一步">逆时针一步</button><button id="knob-right" type="button" data-i18n="顺时针一步">顺时针一步</button><button id="knob-press" type="button" data-i18n="旋钮按压">旋钮按压</button><button id="knob-back" type="button" data-i18n="回退">回退</button></div>
+        <div class="setting-row knob-wheel-setting"><span id="wheel-as-knob-label" data-i18n="鼠标滚轮代替旋钮">鼠标滚轮代替旋钮</span><input class="switch" id="wheelAsKnob" type="checkbox" role="switch" aria-labelledby="wheel-as-knob-label" aria-controls="knob-wheel-directions" checked></div>
         <div id="knob-wheel-directions">
-          <label class="setting-row knob-wheel-setting"><span data-i18n="上下方向反转">上下方向反转</span><input class="switch" id="wheelReverseVertical" type="checkbox" role="switch"></label>
-          <label class="setting-row knob-wheel-setting"><span data-i18n="左右方向反转">左右方向反转</span><input class="switch" id="wheelReverseHorizontal" type="checkbox" role="switch"></label>
+          <div class="setting-row knob-wheel-setting"><span id="wheel-reverse-vertical-label" data-i18n="上下方向反转">上下方向反转</span><input class="switch" id="wheelReverseVertical" type="checkbox" role="switch" aria-labelledby="wheel-reverse-vertical-label"></div>
+          <div class="setting-row knob-wheel-setting"><span id="wheel-reverse-horizontal-label" data-i18n="左右方向反转">左右方向反转</span><input class="switch" id="wheelReverseHorizontal" type="checkbox" role="switch" aria-labelledby="wheel-reverse-horizontal-label"></div>
         </div>
       </div>
     </div>
@@ -153,27 +154,26 @@
       <div class="mapping-row"><span data-i18n="IDEmu映射">IDEmu映射</span><code>ControlElementsMFL.CRotarySteps · 3120 (0x0C30)</code></div>
       <div class="mapping-row"><span data-i18n="按压映射">按压映射</span><code>ControlElementsMFL.CRotaryPress · 3121 (0x0C31)</code></div>
       <div class="mapping-row"><span data-i18n="CarPlay动作">CarPlay动作</span><code>hidSendReport · wheel / select</code></div>
-      <p class="caption" data-i18n="映射名称参考IDEmu的MOST HMI映射；WinPlay通过CarPlay事件通道发送等效的HID与Siri命令。">映射名称参考IDEmu的MOST HMI映射；WinPlay通过CarPlay事件通道发送等效的HID与Siri命令。</p>
+      <p class="caption" data-i18n="映射名称参考IDEmu的MOST HMI映射。">映射名称参考IDEmu的MOST HMI映射。</p>
     </details>
   </div>
   <h2 class="section-title" data-i18n="返回">返回</h2>
   <div class="card">
-    <label class="setting-row"><span data-i18n="鼠标右键返回">鼠标右键返回</span><input class="switch" id="simulationBackEnabled" type="checkbox" role="switch" checked></label>
+    <div class="setting-row"><span id="simulation-back-label" data-i18n="鼠标右键返回">鼠标右键返回</span><input class="switch" id="simulationBackEnabled" type="checkbox" role="switch" aria-labelledby="simulation-back-label" checked></div>
   </div>
-  <p id="peripheral-feedback" class="caption result" role="status" data-i18n="需要启动接收后操作才会送达iPhone。">需要启动接收后操作才会送达iPhone。</p>
 </section>
 <section id="about" class="page" hidden>
   <header><h1 data-i18n="关于">关于</h1></header>
   <h2 class="section-title" data-i18n="关于WinPlay">关于WinPlay</h2>
   <div class="card">
-    <div class="setting-row"><span data-i18n="版本">版本</span><span id="about-version" class="value">1.3.1</span></div>
+    <div class="setting-row"><span data-i18n="版本">版本</span><span id="about-version" class="value">1.3.2</span></div>
     <div class="setting-row"><span data-i18n="运行架构">运行架构</span><span id="architecture" class="value">x64</span></div>
     <div class="setting-row"><span data-i18n="开源许可">开源许可</span><span class="value">GPL-3.0-or-later</span></div>
     <div class="setting-row"><span data-i18n="项目主页">项目主页</span><button id="project-home" class="link-button">Roylyl/WinPlay ↗</button></div>
   </div>
   <h2 class="section-title" data-i18n="软件更新">软件更新</h2>
   <div class="card">
-    <label class="setting-row"><span data-i18n="自动检查更新">自动检查更新</span><input id="automatic-updates" class="switch" type="checkbox" checked></label>
+    <div class="setting-row"><span id="automatic-updates-label" data-i18n="自动检查更新">自动检查更新</span><input id="automatic-updates" class="switch" type="checkbox" role="switch" aria-labelledby="automatic-updates-label" checked></div>
     <div class="actions"><button id="check-updates" data-i18n="检查更新">检查更新</button><button id="release-notes" data-i18n="查看发行说明">查看发行说明</button><button id="download-update" class="primary" data-i18n="下载更新" hidden>下载更新</button></div>
     <p id="update-status" class="caption result" data-i18n="尚未检查更新">尚未检查更新</p><p id="update-detail" class="caption result" hidden></p>
   </div>
@@ -200,6 +200,6 @@
 </main>
 <dialog id="donation-dialog" aria-labelledby="donation-title"><div class="donation-modal"><div class="row"><h2 id="donation-title"></h2><button id="donation-close" data-i18n="关闭">关闭</button></div><img id="donation-image" alt=""></div></dialog>
 <div id="toast" role="status" hidden></div><audio id="system-audio"></audio>
-<script src="i18n.js"></script><script src="audio-timeline.js"></script><script src="audio.js"></script><script src="knob-wheel.js"></script><script src="app.js"></script>
+<script src="i18n.js"></script><script src="audio-timeline.js"></script><script src="audio.js"></script><script src="knob-wheel.js"></script><script src="peripheral-client.js"></script><script src="app.js"></script>
 </body>
 </html>

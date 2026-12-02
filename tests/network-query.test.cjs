@@ -1,5 +1,9 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {createMetadataReader:createReader}=require('../src/network-query.cjs');
+const {powerShellExecutable}=require('../src/network-query.cjs');
+const {readHotspotConfiguration}=require('../src/mobile-hotspot-reader.cjs');
+const {win32}=require('node:path');
+const {execFile}=require('node:child_process');
 function createMetadataReader(execute){let clock=0;return createReader(execute,()=>clock+=5000)}
 const {networkSnapshot,resolveNetworkSelection,createNetworkWaiter}=require('../src/network-selection.cjs');
 const address={family:'IPv4',address:'192.0.2.2',internal:false};
@@ -10,6 +14,36 @@ function mock(responses,calls=[]){return (_file,args,options,done)=>{
  const response=responses[stage];assert.ok(response,'unexpected query '+stage);queueMicrotask(()=>done(response.error,response.out||''));
 }}
 const timeout={killed:true,signal:'SIGTERM',code:null};
+test('Windows network queries do not depend on PowerShell being in PATH',async()=>{
+ const calls=[];
+ const execute=(file,args,options,done)=>{
+  assert.equal(win32.isAbsolute(file),true);
+  assert.match(file,/\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i);
+  calls.push(file);queueMicrotask(()=>done(null,record({adapters:[]})));
+ };
+ const metadata=await createReader(execute)({mode:'hotspot'});
+ assert.equal(calls.length,3);assert.ok(metadata.queries.every(query=>query.code==='OK'));
+});
+test('PowerShell location follows the Windows installation root rather than a fixed drive',()=>{
+ assert.equal(powerShellExecutable({SystemRoot:'D:\\Windows'}),'D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+ assert.equal(powerShellExecutable({windir:'E:\\Windows Directory'}),'E:\\Windows Directory\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+});
+test('Mobile Hotspot configuration uses the same absolute PowerShell executable',async()=>{
+ assert.equal(typeof powerShellExecutable,'function');
+ const result=await readHotspotConfiguration((file,args,options,done)=>{
+  assert.equal(win32.isAbsolute(file),true);assert.equal(file,powerShellExecutable());
+  assert.equal(options.windowsHide,true);
+  queueMicrotask(()=>done(null,JSON.stringify({ok:true,ssid:'Fixture hotspot',password:'fixture-only',state:'Off'})));
+ });
+ assert.equal(result.ok,true);assert.equal(result.ssid,'Fixture hotspot');
+});
+test('the Windows system executable starts with an empty PATH without accessing network providers',{skip:process.platform!=='win32'},async()=>{
+ const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>key.toUpperCase()!=='PATH'));env.PATH='';
+ const run=file=>new Promise((resolve,reject)=>execFile(file,['-NoProfile','-NonInteractive','-Command',"[Console]::Write('WinPlay-shell-ok')"],{windowsHide:true,timeout:5000,encoding:'utf8',env},(error,out)=>error?reject(error):resolve(out)));
+ await assert.rejects(run('powershell.exe'),{code:'ENOENT'});
+ const output=await run(powerShellExecutable());
+ assert.equal(output,'WinPlay-shell-ok');
+});
 test('LAN does not query hotspot providers and retains basic adapters after CIM timeout',async()=>{
  const calls=[],read=createMetadataReader(mock({adapters:{error:timeout,out:record({adapters:[adapter],adapterSource:'dotnet',adapterPhase:'netadapter'})+'{"incomplete":'}},calls));
  const metadata=await read({mode:'lan'}),state=networkSnapshot({'Public WiFi':[address]},metadata);

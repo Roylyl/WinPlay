@@ -5,7 +5,7 @@
 <p align="center">在Windows上使用iPhone的CarPlay，支持USB直连、无线连接、独立画面窗口与鼠标/触控板操作。</p>
 
 <p align="center">
-  <a href="package.json"><img src="https://img.shields.io/badge/source-1.3.1-2563eb?style=flat-square" alt="源码版本1.3.1"></a>
+  <a href="package.json"><img src="https://img.shields.io/badge/source-1.3.2-2563eb?style=flat-square" alt="源码版本1.3.2"></a>
   <a href="https://github.com/Roylyl/WinPlay/releases/latest"><img src="https://img.shields.io/github/v/release/Roylyl/WinPlay?style=flat-square&amp;label=release&amp;color=2563eb" alt="GitHub最新正式发行版"></a>
   <a href="#使用条件"><img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-555555?style=flat-square" alt="Windows10/11x64"></a>
   <a href="#有线连接"><img src="https://img.shields.io/badge/CarPlay-USB%20NCM-2563eb?style=flat-square" alt="有线CarPlay通过专用USB NCM连接"></a>
@@ -25,7 +25,7 @@
   <a href="https://github.com/Roylyl/WinPlay/commits"><img src="https://img.shields.io/github/last-commit/Roylyl/WinPlay?style=flat-square&amp;label=last%20commit&amp;color=555555" alt="最近提交时间"></a>
 </p>
 
-<p align="center"><a href="#快速入门">快速入门</a> · <a href="#主要功能">主要功能</a> · <a href="#模拟">模拟</a> · <a href="#显示与窗口">显示与窗口</a> · <a href="#音频与媒体控件">音频与媒体</a> · <a href="#其他平台">其他平台</a> · <a href="#从源码构建">源码构建</a> · <a href="docs/RELEASE-1.3.1.md">1.3.1版本说明</a> · <a href="#捐赠">捐赠</a></p>
+<p align="center"><a href="#快速入门">快速入门</a> · <a href="#主要功能">主要功能</a> · <a href="#模拟">模拟</a> · <a href="#显示与窗口">显示与窗口</a> · <a href="#音频与媒体控件">音频与媒体</a> · <a href="#其他平台">其他平台</a> · <a href="#从源码构建">源码构建</a> · <a href="docs/RELEASE-1.3.2.md">1.3.2版本说明</a> · <a href="#捐赠">捐赠</a></p>
 
 <p align="center">其他平台：<a href="https://github.com/Roylyl/MacPlay">macOS</a> · <a href="https://github.com/Roylyl/LinuxPlay">Linux</a> · <a href="https://github.com/Roylyl/AndroidPlay">Android</a></p>
 
@@ -45,7 +45,7 @@ WinPlay接续[MacPlay](https://github.com/Roylyl/MacPlay)，让Windows电脑接�
 
 ### 安装
 
-1. 在[GitHub发行页](https://github.com/Roylyl/WinPlay/releases/latest)选择对应版本的x64安装包。1.3.1源码构建生成`WinPlay-1.3.1-Setup-x64.exe`，单个EXE内置运行组件，可离线安装。
+1. 在[GitHub发行页](https://github.com/Roylyl/WinPlay/releases/latest)选择对应版本的x64安装包。1.3.2源码构建生成`WinPlay-1.3.2-Setup-x64.exe`，单个EXE内置运行组件，可离线安装。
 2. 打开WinPlay，在“关于→认证文件”确认材料已就绪。需要导入时，一次选中匹配且有权使用的`identity.pk8`与`certificate.p7b`。
 3. 在“连接”页选择有线或无线，按对应步骤启动接收。首帧到达后，接收状态和侧栏都会显示“CarPlay已连接”。画面解码后会在独立窗口中显示。
 
@@ -74,7 +74,7 @@ WinPlay使用专用USB NCM网卡传输画面、音频和控制数据，电脑继
 | --- | --- |
 | 有线与无线 | 专用USB NCM直连、Windows移动热点和现有局域网。两种无线模式分别保存配置 |
 | 画面与输入 | 独立CarPlay窗口，支持鼠标点击、拖动及触控板、滚轮的上下左右滚动 |
-| 模拟 | 用语音键唤起Siri，拖动或按压旋钮，也可在CarPlay画面用滚轮、中键和右键操作 |
+| 模拟 | 发送Siri语音按键、转动或按压旋钮和回退，在CarPlay画面用滚轮、中键和右键操作 |
 | 显示 | 可选显示器、分辨率、最高帧率，普通窗口可等比例缩放 |
 | 音频与媒体 | 分别调节媒体与通话音量，选择音频设备，并在Windows系统媒体控件同步播放信息 |
 | 无线自动重连 | 已连接的会话意外断开后可自动回连，默认关闭 |
@@ -86,7 +86,11 @@ WinPlay使用专用USB NCM网卡传输画面、音频和控制数据，电脑继
 
 ## 模拟
 
-连接CarPlay后，在主窗口侧栏打开“模拟”。点击“触发Siri”可发送语音按键。沿圆周拖动旋钮可连续转动，圈数不限。也可在旋钮获得焦点时按方向键，或使用旁边的单步按钮和“旋钮按压”。
+在主窗口侧栏打开“模拟”，可使用语音键和中控旋钮。CarPlay事件通道就绪且当前窗口获得焦点后，发送控件才可操作；等待连接或通道恢复期间保持禁用。CarPlay画面中的旋钮、中键和返回操作，还需等待当前画面显示完成。
+
+### 旋钮与鼠标
+
+沿圆周拖动旋钮可连续转动，圈数不限。旋钮获得焦点后可用方向键转动，也可点击旁边的单步按钮，或按住“旋钮按压”进行选择。这三个按钮右侧的“回退”用于发送CarPlay返回键。“鼠标右键返回”开关只控制CarPlay画面内的鼠标右键。主窗口的滚轮仍用于页面滚动。
 
 “鼠标滚轮代替旋钮”默认开启，只切换CarPlay画面的滚轮行为，设置即时生效。鼠标位于已获得焦点的CarPlay画面内时，可用以下方式操作。
 
@@ -95,12 +99,22 @@ WinPlay使用专用USB NCM网卡传输画面、音频和控制数据，电脑继
 | 开关开启时滚动滚轮 | 下滚或右滚为顺时针，上滚或左滚为逆时针。支持带左右倾斜的滚轮 |
 | 开关关闭时滚动滚轮 | 恢复滚轮模拟触摸滑动 |
 | 按下或松开鼠标中键 | 按下或释放旋钮选择键，开关开启和关闭时均可使用 |
+| 右键点击画面 | 发送返回键，“鼠标右键返回”默认开启，可单独关闭 |
+| 左键点击或拖动 | 保持原有触摸操作 |
 
 开启滚轮代替旋钮后，可分别通过“上下方向反转”和“左右方向反转”更改对应方向。两个反转选项默认关闭。
 
-“鼠标右键返回”默认开启。CarPlay窗口获得焦点时，在画面任意位置右键点击即可发送返回键。左键仍用于点击和拖动。
+按住旋钮时切换窗口、离开模拟页、最小化或隐藏窗口，会结束该次按压；转动旋钮或返回前也会释放选择键。连接恢复后需要重新操作，旧按压和未完成的输入不会补发到新连接。画面单独恢复时，待新画面显示后再继续操作。
 
-WinPlay主窗口的滚轮用于页面滚动。沿圆周拖动屏幕上的旋钮，或在CarPlay画面用滚轮转动旋钮时，旋钮外圈会亮起，停手后自动熄灭。
+拖动屏幕上的旋钮时，外圈随本地转动亮起；在CarPlay画面用滚轮旋转时，主窗口收到写入结果后显示对应高光。停手后自动熄灭。
+
+### Siri与麦克风
+
+点击“触发Siri”发送一次语音按键，发送期间按钮会暂时禁用。
+
+主窗口左下角只显示连接指示灯和连接状态，应用版本可在“关于”页查看。
+
+麦克风随iPhone协商的音频会话启用，需要Windows麦克风权限。可在“音频”页选择输入设备。麦克风关闭与错误详情可在“关于”页的诊断日志中查看。
 
 ## 显示与窗口
 
@@ -113,13 +127,15 @@ WinPlay主窗口的滚轮用于页面滚动。沿圆周拖动屏幕上的旋钮�
 
 ## 音频与媒体控件
 
-媒体和通话音量、播放开关实时生效，切换输入或输出设备后应用并重新连接。音频页显示实际协商格式，麦克风使用需Windows授权。
+媒体和通话音量、播放开关实时生效，切换输入或输出设备后应用并重新连接。音频页显示实际协商格式。
+
+有线和无线连接均支持按iPhone协商启用麦克风上行。有线模式通过专用USB NCM通道传输麦克风音频，通道准备完成后开始采集；断开连接或结束音频会话后停止。麦克风使用需Windows授权。
 
 Windows系统媒体控件可显示iPhone上报的歌名、歌手、专辑、封面和进度，并控制播放、暂停、切歌及播放器支持的进度跳转。用歌名或专辑字段发送的歌词照常同步，重复封面独立去重。同一首歌内连续变化的封面最多每5秒更新一次，切歌后首张新封面立即显示。
 
 ## 更新、诊断与本机数据
 
-- “关于→软件更新”默认在每次启动后检查，运行期间每两小时后台检查一次。更新按正式发行的数字版本号比较，支持`V1.3.1`一类标签，也可手动检查。
+- “关于→软件更新”默认在每次启动后检查，运行期间每两小时后台检查一次。更新按正式发行的数字版本号比较，支持`V1.3.2`一类标签，也可手动检查。
 - “关于→日志”可查看或导出诊断。日志记录连接阶段和耗时，包括有线USB配置、网卡准备、首帧到达和绘制、音视频统计及会话结束原因。反馈时请注明WinPlay版本、连接方式、出现时间和复现步骤。遇到声音问题，可补充使用的输出设备。 [反馈问题](https://github.com/Roylyl/WinPlay/issues)
 - 设置、认证材料和配对数据位于`%APPDATA%\WinPlay\data`，敏感数据由WindowsDPAPI保护。卸载默认保留数据。认证文件与程序源码适用各自的授权条件。 [认证与分发声明](NOTICE)
 
@@ -130,6 +146,8 @@ Windows系统媒体控件可显示iPhone上报的歌名、歌手、专辑、封�
 | 无线连接超时 | 确认iPhone加入指定Wi-Fi、两端可互访，并检查Windows防火墙和实际选中的网卡 |
 | 严格物理像素不可用 | 先使用普通模式，或在“显示位置”旁刷新，检测成功后开启 |
 | 启动后未显示画面 | 查看接收状态，确认认证文件和连接方式；仍无法连接时导出诊断 |
+| 模拟页按钮不可用 | 等待CarPlay事件通道就绪，并激活当前窗口；画面操作还需等待当前画面显示完成 |
+| 点击“触发Siri”后无法语音交互 | 检查iPhone上的Siri设置、Windows麦克风权限及输入设备；仍有问题时在“关于”页导出诊断 |
 
 ## 其他平台
 
@@ -152,7 +170,7 @@ npm start
 
 打包时执行`npm run dist`。如需随安装包提供配套认证材料，将有权使用的文件放入`resources/authentication`。安装包生成在`dist`，项目的[导出脚本](scripts/export-installer.ps1)会将其复制到桌面，再卸载本机已有的WinPlay并保留用户数据。
 
-只修改README或发行说明时，可以直接发布文档。源码目录按实现分为`src/engine`、`src/wired`、`src/ui`及`native`。 [1.3.1版本说明](docs/RELEASE-1.3.1.md)
+只修改README或发行说明时，可以直接发布文档。源码目录按实现分为`src/engine`、`src/wired`、`src/ui`及`native`。 [1.3.2版本说明](docs/RELEASE-1.3.2.md)
 
 ## 来源与许可
 

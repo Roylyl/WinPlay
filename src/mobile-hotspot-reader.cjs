@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 const {execFile}=require('node:child_process');
+const {powerShellExecutable}=require('./network-query.cjs');
 
 // This reads Windows' own Mobile Hotspot configuration, including while Off.
 // Configuration and credentials are captured in memory, never written to a log.
@@ -49,7 +50,7 @@ function parseHotspotConfiguration(output,error){
  }catch{return {...failure,code:'HOTSPOT_CONFIGURATION_UNAVAILABLE'}}
 }
 
-function readHotspotConfiguration(){
- return new Promise(resolve=>execFile('powershell.exe',['-NoProfile','-NonInteractive','-Command',configurationScript],{windowsHide:true,timeout:10000,maxBuffer:1024*1024,encoding:'utf8'},(error,output)=>resolve(parseHotspotConfiguration(output,error))));
+function readHotspotConfiguration(execute=execFile){
+ return new Promise(resolve=>execute(powerShellExecutable(),['-NoProfile','-NonInteractive','-Command',configurationScript],{windowsHide:true,timeout:10000,maxBuffer:1024*1024,encoding:'utf8'},(error,output)=>resolve(parseHotspotConfiguration(output,error))));
 }
 module.exports={readHotspotConfiguration,parseHotspotConfiguration};

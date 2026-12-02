@@ -1,6 +1,13 @@
 // Independent, bounded Windows queries: a stuck hotspot provider must not erase
 // adapter information or prevent an existing LAN connection from being used.
 const {execFile}=require('node:child_process');
+const {win32}=require('node:path');
+// Windows PowerShell is an OS component, not a PATH requirement. Explorer-launched
+// installs can inherit a PATH that omits WindowsPowerShell even when it is present.
+function powerShellExecutable(env=process.env){
+ const root=env.SystemRoot||env.SYSTEMROOT||env.windir||env.WINDIR||`${env.SystemDrive||env.SYSTEMDRIVE||'C:'}\\Windows`;
+ return win32.join(root,'System32','WindowsPowerShell','v1.0','powershell.exe');
+}
 const prelude=String.raw`$ErrorActionPreference='Stop';[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
 function Emit($value){[Console]::WriteLine(($value|ConvertTo-Json -Depth 5 -Compress));[Console]::Out.Flush()}
 `;
@@ -79,7 +86,7 @@ Emit @{privateNames=$private;publicNames=$public;privateIds=$privateIds;publicId
 function queryStage(stage,{timeoutMs,signal},execute=execFile,now=Date.now){
  return new Promise(resolve=>{
   const started=now();
-  execute('powershell.exe',['-NoProfile','-NonInteractive','-Command',scripts[stage]],{windowsHide:true,timeout:Math.max(1,timeoutMs),maxBuffer:1024*1024,signal},(error,out='')=>{
+  execute(powerShellExecutable(),['-NoProfile','-NonInteractive','-Command',scripts[stage]],{windowsHide:true,timeout:Math.max(1,timeoutMs),maxBuffer:1024*1024,signal},(error,out='')=>{
    const value={};let records=0;
    // execFile retains stdout even if the process is terminated at the deadline.
    // Read complete JSON records only; never log raw stdout/stderr or exception text.
@@ -110,4 +117,4 @@ function createMetadataReader(execute=execFile,now=Date.now){
   return metadata;
  };
 }
-module.exports={createMetadataReader,readNetworkMetadata:createMetadataReader()};
+module.exports={createMetadataReader,readNetworkMetadata:createMetadataReader(),powerShellExecutable};

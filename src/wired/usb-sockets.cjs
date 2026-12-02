@@ -95,7 +95,7 @@ function installScope(scope,onReject=()=>{}) {
     socket.send = function(bytes,port,address) {
       const destination=allowedPeer(address);
       if (arguments.length !== 3 || !destination) throw Error('UNEXPECTED_UDP_DESTINATION');
-      // An unbound microphone is deliberately unsupported; timing always binds first.
+      // All media sockets explicitly bind before sending, including the microphone uplink.
       socket.address();
       return send(bytes,port,destination+'%'+scope.index);
     };

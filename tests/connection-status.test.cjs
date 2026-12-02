@@ -61,6 +61,7 @@ test('Wi-Fi disconnection closes the old video and preserves the reason, with op
   ui.receive({type:'starting'});ui.receive({type:'connected'});
   const context={settings:{autoReconnect},closing:false,sessionEstablished:true,reconnectConfig:{},engine:{},running:true,videoReady:true,videoDecoded:true,pendingFrames:[Buffer.from('old frame')],lastConfig:{},pendingVideoSettings:{},stats:{requested:60,attempt:60,receivedFps:60,decodedFps:60,decodedWidth:1280,decodedHeight:720},
    video:{isDestroyed:()=>false,destroy:()=>events.push('video-destroyed')},updateTray:()=>{},retire:()=>events.push('receiver-retired'),
+   peripheralInput:{setWorker(){}},resetVideoInput(){},
    log:(status,detail)=>ui.receive({type:'status',status,detail}),send:(type,fields)=>{events.push(type);ui.receive({type,...fields})},
    passiveReconnect:{active:false,retry:()=>{events.push('retry');ui.receive({type:'reconnect-wait'})}}};
   vm.createContext(context);vm.runInContext(lifecycle,context);

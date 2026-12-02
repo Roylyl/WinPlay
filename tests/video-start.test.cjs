@@ -1,7 +1,9 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 function receiver(createError){
  const source=fs.readFileSync(require.resolve('../src/main.cjs'),'utf8'),events=[],commands=[];
- const context={running:true,videoReady:false,pendingFrames:[],lastConfig:undefined,createVideo:()=>{events.push('create');if(createError)throw createError},command:message=>{events.push(message.command);commands.push(message)},log:status=>events.push(status),stop:()=>{context.running=false;events.push('stop')}};
+ // Input ownership is tested independently; this fixture observes window/queue
+ // lifecycle without coupling the assertions to peripheral-state publication.
+ const context={running:true,videoReady:false,pendingFrames:[],lastConfig:undefined,resetVideoInput(){},createVideo:()=>{events.push('create');if(createError)throw createError},command:message=>{events.push(message.command);commands.push(message)},log:status=>events.push(status),stop:()=>{context.running=false;events.push('stop')}};
  vm.createContext(context);vm.runInContext(source.slice(source.indexOf('function handleEngineMessage('),source.indexOf('\nasync function start(')),context);
  return {context,events,commands};
 }

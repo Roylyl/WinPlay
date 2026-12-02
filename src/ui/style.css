@@ -19,7 +19,6 @@ nav{display:grid;gap:4px}
 .nav.active{background:var(--hover);font-weight:600}
 .donation-methods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:8px 0 16px}.donation-code{display:flex;flex-direction:column;align-items:center;gap:12px;padding:14px 10px;white-space:normal;min-width:0;background:var(--notice)}.donation-code>span:first-child{font-weight:600}.donation-code img{width:100%;height:200px;object-fit:contain}.donation-code .caption{padding:0}.donation-paypal{flex-wrap:wrap}#donation-dialog{padding:20px;border:1px solid var(--border);border-radius:12px;background:var(--card);color:var(--text);width:500px;max-width:calc(100vw - 32px);max-height:calc(100vh - 32px)}#donation-dialog::backdrop{background:#0008}.donation-modal{display:flex;flex-direction:column;gap:16px}.donation-modal .row{flex-shrink:0}.donation-modal img{width:100%;height:min(560px,calc(100vh - 140px));object-fit:contain;min-height:0}
 .side-footer{margin-top:auto;padding:14px 10px 0;color:var(--muted);font-size:12px}
-.side-footer small{display:flex;gap:6px;margin-top:6px;font-size:11px}
 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#9298a4;margin-right:7px}.dot.connected{background:#10a37f}
 body.sidebar-collapsed aside{width:62px!important;padding:12px 6px}.sidebar-collapsed .brand,.sidebar-collapsed .side-footer,.sidebar-collapsed .nav span,.sidebar-collapsed #sidebar-resizer{display:none}.sidebar-collapsed .nav{padding:10px;justify-content:center;gap:0}
 main{flex:1;min-width:0;display:flex;flex-direction:column}
@@ -39,7 +38,6 @@ button,input,select{font:inherit;color:inherit;border-radius:7px;border:1px soli
 .peripheral-knob-row .actions{margin:0 0 6px}
 .knob-wheel-setting{border:0;min-height:34px;padding:4px 0;gap:10px}
 .knob-wheel-setting>span:first-child{flex-shrink:1}
-#knob-wheel-directions{padding-inline-start:14px}
 .peripheral-mapping[open]{padding-bottom:8px}
 .knob{display:grid;place-items:center;width:104px;height:104px;flex:none;border:1px solid var(--border);border-radius:50%;background:var(--notice);cursor:grab;touch-action:none;user-select:none;color:var(--muted);position:relative}
 .knob::before{content:"";position:absolute;inset:5px;border-radius:50%;background:repeating-conic-gradient(from -1deg,currentColor 0deg 2deg,transparent 2deg 15deg);mask:radial-gradient(farthest-side,transparent calc(100% - 4px),#000 calc(100% - 4px));opacity:.52;pointer-events:none}
@@ -53,3 +51,5 @@ button,input,select{font:inherit;color:inherit;border-radius:7px;border:1px soli
 .knob-mark{width:4px;height:12px;margin-top:7px;border-radius:2px;background:var(--accent)}
 .mapping-row{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:7px 0;border-bottom:1px solid var(--border);font-size:12px}.mapping-row:last-of-type{border-bottom:0}.mapping-row>span{color:var(--muted);flex-shrink:0}.mapping-row code{color:var(--accent);font:12px/1.55 Consolas,monospace;text-align:right;overflow-wrap:anywhere}
 @media(max-width:1000px){.settings-content{padding:22px 22px 28px}.app-footer{padding:14px 22px}.setting-row>select,.setting-row>.inline,.setting-row>input:not([type=checkbox]){width:60%}.metrics{gap:8px}.slider-label{grid-template-columns:112px minmax(100px,1fr) 42px}}
+
+.knob[aria-disabled="true"]{cursor:default;opacity:.55}

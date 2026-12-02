@@ -61,3 +61,15 @@ test('long wheel turns retain all steps within the existing HID message limit',(
  assert.deepEqual(commands.map(({steps})=>steps),[-12,-12,-5]);
  assert.ok(commands.every(({command,action})=>command==='knob'&&action==='rotate'));
 });
+
+test('invalid and oversized rotation batches never enter an unbounded IPC loop',()=>{
+ for(const steps of [NaN,Infinity,-Infinity,1.5,0,Number.MAX_SAFE_INTEGER,385]){
+  let calls=0;assert.equal(sendKnobRotation(steps,()=>{if(++calls>32)throw Error('unbounded batch')}),false);assert.equal(calls,0);
+ }
+ let calls=0;assert.equal(sendKnobRotation(384,()=>{calls++}),true);assert.equal(calls,32);
+ calls=0;assert.equal(sendKnobRotation(29,()=>{calls++;return null}),false);assert.equal(calls,1);
+});
+test('pinch, invalid deltas, and unit changes do not reuse earlier partial motion',()=>{
+ const wheel=createKnobWheel();assert.equal(scroll(wheel,0,50),0);assert.equal(scroll(wheel,0,20,10,{ctrlKey:true}),null);assert.equal(scroll(wheel,0,50,20),0);
+ assert.equal(scroll(wheel,0,1,30,{deltaMode:1}),0);assert.equal(scroll(wheel,NaN,50,40),null);assert.equal(scroll(wheel,0,50,50),0);
+});

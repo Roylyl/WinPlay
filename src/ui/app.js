@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id);
 let config,running=false,toastTimer,artUrl='',playing={},locale='zh-CN',updateState={},displayItems=[],displayLoading=true,displayRequest=0,displaySaveRequest=0,resolutionChoice,networkRequest=0,networkReadRequest=0,networkReadBusy=false,mediaFormat,displayError='',displayDraft,lastReceiverStatus='';
 const logs=[],pendingSaves=new Set(),networkEdits=new Map();
 let networkInfo=null,networkBusy=false;
-let resetPeripheralInput;
+let resetPeripheralInput,peripheralSnapshot;
 const t=source=>WinPlayI18n.translate(source,config?.language||'system',locale);
 function formatText(source,values={}){return t(source).replace(/\{(\w+)\}/g,(_,key)=>String(values[key]??''))}
 function resultDetail(source){return source.split('；').map(t).join(WinPlayI18n.resolveLanguage(config?.language||'system',locale)==='en'?'; ':'；')}
@@ -133,136 +133,89 @@ async function audioDevices(request=false){
 async function save(key,value){const request=call('save',{[key]:value});pendingSaves.add(request);let r;try{r=await request}finally{pendingSaves.delete(request)}if(!r.ok)return r;config[key]=value;if(key==='theme')theme(value==='dark'||value==='system'&&(await winplay.call('state')).dark);if(key==='language')applyLanguage();return r}
 function showPage(page){if(page!=='peripheral')resetPeripheralInput?.();document.querySelectorAll('.nav').forEach(button=>button.classList.toggle('active',button.dataset.page===page));document.querySelectorAll('.page').forEach(node=>node.hidden=node.id!==page);$('receiver-footer').hidden=page==='about'||page==='donation'}
 document.querySelectorAll('.nav').forEach(button=>button.addEventListener('click',()=>showPage(button.dataset.page)));
-function bindPeripherals(){
-  const feedback=source=>{
-    const message=running?source:'接收未启动，操作不会送达iPhone';
-    if($('peripheral-feedback').dataset.i18n!==message)text('peripheral-feedback',message);
-  };
-  $('voice-button').addEventListener('click',()=>{winplay.input({command:'siri'});feedback('已发送语音按键')});
-  const knob=$('knob'),face=$('knob-face'),pressButton=$('knob-press');
-  const turnStep=15;
-  let angle=0,glowTimer,pressed=null,drag=null;
-  function glow(){
-    knob.setAttribute('data-turning','');
-    clearTimeout(glowTimer);
-    glowTimer=setTimeout(()=>knob.removeAttribute('data-turning'),220);
+function bindPeripherals(initial){
+  const knob=$('knob'),face=$('knob-face'),pressButton=$('knob-press'),voice=$('voice-button'),turnStep=15;
+  let angle=0,glowTimer,pressed=null,drag=null,siriPending=false,siriUntil=0,siriTimer,suppressClick=false;
+  const client=new WinPlayPeripheralClient({send:winplay.input,focused:()=>document.hasFocus()&&!document.hidden,
+    invalidate(){reset(false);siriPending=false;clearTimeout(siriTimer)},
+    change(state){
+      if(pressed){const owner=state.selectOwner;if(owner?.source==='main'&&owner.pressId===pressed.pressId)pressed.observed=true;else if(pressed.observed)endPress(false)}
+      updateControls();
+    },
+    result(result,request){
+      if(request.command==='siri'){siriPending=false;updateControls()}
+      if(request.action==='press'&&request.down&&result.status!=='written'&&pressed?.pressId===request.pressId)endPress(false);
+    }
+  });
+  function updateControls(){const enabled=client.available();for(const id of ['knob-left','knob-right','knob-press','knob-back'])$(id).disabled=!enabled;voice.disabled=!enabled||siriPending||Date.now()<siriUntil;knob.setAttribute('aria-disabled',String(!enabled))}
+  function glow(){knob.setAttribute('data-turning','');clearTimeout(glowTimer);glowTimer=setTimeout(()=>knob.removeAttribute('data-turning'),220)}
+  function showTurn(degrees){angle=(angle+degrees)%360;face.style.transform='rotate('+angle+'deg)'}
+  function endPress(send=true){
+    const old=pressed;if(!old)return;pressed=null;knob.removeAttribute('data-pressed');pressButton.setAttribute('aria-pressed','false');
+    if(old.id!==undefined&&old.control.hasPointerCapture(old.id))old.control.releasePointerCapture(old.id);
+    if(send)client.send({command:'knob',action:'press',down:false,pressId:old.pressId},{release:true,epoch:old.epoch});
   }
-  function showTurn(degrees){
-    angle=(angle+degrees)%360;
-    face.style.transform=`rotate(${angle}deg)`;
+  function beginPress(source){
+    if(pressed||!client.available())return;
+    const token={...source,pressId:client.nextPress(),epoch:client.state.epoch,observed:false};pressed=token;
+    knob.setAttribute('data-pressed','');pressButton.setAttribute('aria-pressed','true');
+    if(!client.send({command:'knob',action:'press',down:true,pressId:token.pressId}))endPress(false);
   }
-  function press(source){
-    const down=Boolean(source);
-    if(Boolean(pressed)===down)return;
-    pressed=source;
-    knob.toggleAttribute('data-pressed',down);
-    pressButton.setAttribute('aria-pressed',String(down));
-    winplay.input({command:'knob',action:'press',down});feedback(down?'已按下旋钮':'已释放旋钮');
-  }
-  function sendTurn(steps){
-    if(!Number.isSafeInteger(steps)||steps===0)return;
-    // A wheel HID report clears the select button. Update the local state first.
-    press(null);
-    winplayKnobWheel.sendKnobRotation(steps,winplay.input);
-    feedback('已发送旋钮旋转');
-  }
-  function rotate(steps){if(steps){showTurn(steps*turnStep);sendTurn(steps)}}
-  function pointerAngle(event,rect){
-    const x=event.clientX-rect.left-rect.width/2,y=event.clientY-rect.top-rect.height/2;
-    return Math.hypot(x,y)<10?null:Math.atan2(y,x)*180/Math.PI;
-  }
-  function endDrag(pointerId){
-    if(drag?.id!==pointerId)return;
-    drag=null;
-    knob.removeAttribute('data-dragging');
-  }
-  resetPeripheralInput=()=>{
-    press(null);
-    clearTimeout(glowTimer);
-    knob.removeAttribute('data-turning');
-    if(!drag)return;
-    const pointerId=drag.id;
-    endDrag(pointerId);
-    if(knob.hasPointerCapture(pointerId))knob.releasePointerCapture(pointerId);
-  };
-  window.addEventListener('blur',resetPeripheralInput);
+  function sendTurn(steps){if(!client.available()||!Number.isSafeInteger(steps)||!steps)return;endPress();winplayKnobWheel.sendKnobRotation(steps,action=>client.send(action))}
+  function rotate(steps){if(!client.available())return;glow();showTurn(steps*turnStep);sendTurn(steps)}
+  function endDrag(pointerId=drag?.id){if(!drag||drag.id!==pointerId)return;drag=null;knob.removeAttribute('data-dragging');if(knob.hasPointerCapture(pointerId))knob.releasePointerCapture(pointerId)}
+  function reset(send=true){endPress(send);endDrag();clearTimeout(glowTimer);knob.removeAttribute('data-turning')}
+  resetPeripheralInput=()=>reset();
+  window.addEventListener('blur',()=>{reset();updateControls()});window.addEventListener('focus',updateControls);
+  window.addEventListener('pagehide',()=>reset());document.addEventListener('visibilitychange',()=>{if(document.hidden)reset();updateControls()});
+  voice.addEventListener('keydown',event=>{if((event.key==='Enter'||event.key===' ')&&event.repeat)event.preventDefault()});
+  voice.addEventListener('click',event=>{if(event.detail>1||!client.available()||siriPending||Date.now()<siriUntil)return;siriPending=true;siriUntil=Date.now()+250;updateControls();siriTimer=setTimeout(updateControls,260);if(!client.send({command:'siri'})){siriPending=false;updateControls()}});
   $('knob-left').onclick=()=>rotate(-1);$('knob-right').onclick=()=>rotate(1);
+  $('knob-back').onclick=()=>{
+    if(!client.available())return;
+    endPress();
+    client.send({command:'knob',action:'back'});
+  };
   $('knob-wheel-directions').hidden=!config.wheelAsKnob;
   for(const key of ['wheelAsKnob','wheelReverseVertical','wheelReverseHorizontal','simulationBackEnabled']){
-    const control=$(key);
-    control.checked=config[key];
-    control.onchange=async()=>{
-      control.disabled=true;
-      try{await save(key,control.checked)}
-      finally{
-        control.checked=config[key];
-        control.disabled=false;
-        $('knob-wheel-directions').hidden=!config.wheelAsKnob;
-      }
-    };
+    const control=$(key);control.checked=config[key];control.onchange=async()=>{control.disabled=true;try{await save(key,control.checked)}finally{control.checked=config[key];control.disabled=false;$('knob-wheel-directions').hidden=!config.wheelAsKnob}};
   }
   winplay.on(message=>{
-    if(message.type!=='knob-wheel-motion')return;
-    glow();
-    if(message.steps){showTurn(message.steps*turnStep);feedback('已发送旋钮旋转')}
-  });
-  knob.addEventListener('pointerdown',event=>{
-    if(event.button!==0||drag)return;
-    knob.focus({preventScroll:true});
-    knob.setPointerCapture(event.pointerId);
-    drag={id:event.pointerId,angle:pointerAngle(event,knob.getBoundingClientRect()),pending:0};
-    knob.setAttribute('data-dragging','');
-  });
-  knob.addEventListener('pointermove',event=>{
-    if(!drag||drag.id!==event.pointerId)return;
-    const rect=knob.getBoundingClientRect();
-    const samples=event.getCoalescedEvents?.();
-    let turn=0;
-    for(const sample of samples?.length?samples:[event]){
-      const previous=drag.angle;
-      drag.angle=pointerAngle(sample,rect);
-      if(previous!==null&&drag.angle!==null)turn+=(drag.angle-previous+540)%360-180;
+    client.receive(message);
+    if(message.type==='knob-wheel-motion'&&message.epoch===client.state.epoch&&client.state.ready&&message.steps){
+      glow();showTurn(message.steps*turnStep);
     }
-    if(!turn)return;
-    glow();
-    showTurn(turn);
-    drag.pending+=turn;
-    const steps=Math.trunc(drag.pending/turnStep);
-    drag.pending-=steps*turnStep;
-    sendTurn(steps);
   });
-  for(const name of ['pointerup','pointercancel','lostpointercapture'])knob.addEventListener(name,event=>endDrag(event.pointerId));
-  knob.addEventListener('keydown',event=>{
-    if(event.key==='ArrowRight'||event.key==='ArrowUp'){event.preventDefault();rotate(1)}
-    else if(event.key==='ArrowLeft'||event.key==='ArrowDown'){event.preventDefault();rotate(-1)}
-  });
+  function pointerAngle(event,rect){const x=event.clientX-rect.left-rect.width/2,y=event.clientY-rect.top-rect.height/2;return Math.hypot(x,y)<10?null:Math.atan2(y,x)*180/Math.PI}
+  function moveDrag(event){
+    if(!drag||drag.id!==event.pointerId)return;
+    if(!client.available()||(event.pointerType==='mouse'&&!(event.buttons&1))){endDrag();return}
+    const rect=knob.getBoundingClientRect(),samples=event.getCoalescedEvents?.();
+    for(const sample of samples?.length?samples:[event]){
+      const previous=drag.angle;drag.angle=pointerAngle(sample,rect);
+      if(previous===null||drag.angle===null){drag.pending=0;continue}
+      const turn=(drag.angle-previous+540)%360-180;if(!turn)continue;
+      glow();showTurn(turn);if(drag.pending&&Math.sign(drag.pending)!==Math.sign(turn))drag.pending=0;
+      drag.pending+=turn;const steps=Math.trunc(drag.pending/turnStep);drag.pending-=steps*turnStep;sendTurn(steps);
+    }
+  }
+  knob.addEventListener('pointerdown',event=>{if(event.button!==0||drag||!client.available())return;knob.focus({preventScroll:true});knob.setPointerCapture(event.pointerId);drag={id:event.pointerId,angle:pointerAngle(event,knob.getBoundingClientRect()),pending:0};knob.setAttribute('data-dragging','')});
+  knob.addEventListener('pointermove',moveDrag);
+  knob.addEventListener('pointerup',event=>{if(event.button!==0)return;if(drag?.id===event.pointerId)moveDrag({...event,pointerId:event.pointerId,pointerType:event.pointerType,buttons:1,clientX:event.clientX,clientY:event.clientY});endDrag(event.pointerId)});
+  for(const name of ['pointercancel','lostpointercapture'])knob.addEventListener(name,event=>endDrag(event.pointerId));
+  knob.addEventListener('keydown',event=>{if(event.key==='ArrowRight'||event.key==='ArrowUp'){event.preventDefault();rotate(1)}else if(event.key==='ArrowLeft'||event.key==='ArrowDown'){event.preventDefault();rotate(-1)}});
   for(const control of [knob,pressButton]){
-    control.addEventListener('keydown',event=>{
-      if(event.key!==' '&&event.key!=='Enter')return;
-      event.preventDefault();
-      if(!event.repeat)press({control,key:event.key});
-    });
-    control.addEventListener('keyup',event=>{
-      if(event.key!==' '&&event.key!=='Enter')return;
-      event.preventDefault();
-      if(pressed?.control===control&&pressed.key===event.key)press(null);
-    });
-    control.addEventListener('blur',()=>{if(pressed?.control===control)press(null)});
+    control.addEventListener('keydown',event=>{if(event.key!==' '&&event.key!=='Enter')return;event.preventDefault();suppressClick=true;if(!event.repeat)beginPress({control,key:event.key})});
+    control.addEventListener('keyup',event=>{if(event.key!==' '&&event.key!=='Enter')return;event.preventDefault();if(pressed?.control===control&&pressed.key===event.key)endPress();setTimeout(()=>suppressClick=false,0)});
+    control.addEventListener('blur',()=>{if(pressed?.control===control)endPress()});
   }
   pressButton.setAttribute('aria-pressed','false');
-  pressButton.addEventListener('pointerdown',event=>{
-    if(event.button!==0||pressed)return;
-    pressButton.setPointerCapture(event.pointerId);
-    press({control:pressButton,id:event.pointerId});
-  });
-  for(const name of ['pointerup','pointercancel','lostpointercapture'])pressButton.addEventListener(name,event=>{
-    if(pressed?.id===event.pointerId)press(null);
-  });
-  pressButton.addEventListener('click',event=>{
-    if(event.detail!==0||pressed)return;
-    press({control:pressButton});
-    press(null);
-  });
+  pressButton.addEventListener('pointerdown',event=>{if(event.button!==0||pressed||!client.available())return;pressButton.setPointerCapture(event.pointerId);beginPress({control:pressButton,id:event.pointerId})});
+  pressButton.addEventListener('pointermove',event=>{if(event.pointerType==='mouse'&&!(event.buttons&1)&&pressed?.id===event.pointerId)endPress()});
+  for(const name of ['pointerup','pointercancel','lostpointercapture'])pressButton.addEventListener(name,event=>{if(pressed?.id===event.pointerId&&(name!=='pointerup'||event.button===0))endPress()});
+  window.addEventListener('mouseup',event=>{if(event.button===0){if(pressed?.id!==undefined)endPress();endDrag()}});
+  pressButton.addEventListener('click',event=>{if(event.detail!==0||pressed||suppressClick)return;beginPress({control:pressButton});endPress()});
+  updateControls();client.update(initial);
 }
 const donationMethods={wechat:'微信支付',alipay:'支付宝',alipayhk:'AlipayHK'};
 document.querySelectorAll('.donation-code').forEach(button=>button.addEventListener('click',()=>{
@@ -290,6 +243,7 @@ function renderUpdates(){
 function renderMediaFormat(){if(!mediaFormat)return;const o=mediaFormat;literal('actual-media-format',(o.codec==='pcm'?'PCM/16-bit':o.codec==='aac-lc'?'AAC-LC':o.codec.toUpperCase())+' · '+o.clockRate/1000+'kHz · '+formatText('{channels}声道',{channels:o.channels}))}
 function result(id,source,detail=''){text(id,source);const node=$(id);node._resultDetail=detail;if(detail)node.textContent+='\n'+resultDetail(detail);node.hidden=!source&&!detail}
 winplay.on(message=>{
+  if(message.type==='peripheral-state'&&(!peripheralSnapshot||message.sequence>peripheralSnapshot.sequence))peripheralSnapshot=message;
   const failure=/失败|拒绝|未建立|超时|无法|没有检测|请选择|异常|错误|已断开/;
   if(message.type==='wired')renderWired(message.wired);
   if(message.type==='display-capabilities'&&config){++displayRequest;applyDisplayCapabilities(message)}
@@ -328,7 +282,7 @@ winplay.on(message=>{
   if(message.type==='now-playing')metadata(message.state,message.artChanged);if(message.type==='position')position(message.positionMs);window.winplayAudio?.handle(message);
 });
 (async()=>{
-  const r=await call('state');if(!r.ok)return;config=r.settings;config.language=config.language||'system';locale=r.locale||navigator.language;resolutionChoice=config.resolutionMode;updateState=r.updates||{};theme(r.dark);state(r.running);$('show-video').disabled=!(r.running&&r.stats?.decodedWidth);$('version').textContent=$('about-version').textContent=r.version;literal('architecture',r.architecture||'x64');
+  const r=await call('state');if(!r.ok)return;config=r.settings;config.language=config.language||'system';locale=r.locale||navigator.language;resolutionChoice=config.resolutionMode;updateState=r.updates||{};theme(r.dark);state(r.running);$('show-video').disabled=!(r.running&&r.stats?.decodedWidth);$('about-version').textContent=r.version;literal('architecture',r.architecture||'x64');
   if(r.recoveringVideo&&running)showReceiverRecovering();
   else if(r.connected&&running)showReceiverConnected();
   connectionFields();renderWired(r.wired);
@@ -360,7 +314,7 @@ winplay.on(message=>{
   $('width').oninput=$('height').oninput=()=>{$('request-pixels').textContent=($('width').value||'—')+'×'+($('height').value||'—')};
   $('width').onchange=$('height').onchange=()=>saveDisplay({width:Number($('width').value),height:Number($('height').value)});$('fullScreen').onchange=()=>saveDisplay({fullScreen:$('fullScreen').checked});$('displayId').onchange=()=>{const item=displayItems.find(d=>d.id===Number($('displayId').value));if(item){$('strictPixels').disabled=true;$('strictPixels').checked=false;for(const option of $('resolutionPreset').options)if(option.value==='native')option.disabled=true;saveDisplay({displayId:item.id})}};
   $('start').onclick=async()=>{const active=running;$('start').disabled=true;try{const saved=await Promise.all([...pendingSaves]);if(displayError){showPage('display');result('display-error',displayError);return}if(saved.some(value=>!value.ok&&value.code!=='display-save-superseded'))return;await window.winplayAudio.prepare(config);await call(active?'restart':'start')}finally{$('start').disabled=false}};$('stop').onclick=()=>call('stop');$('show-video').onclick=()=>call('show-video');
-  $('audioEnabled').checked=config.audioEnabled!==false;$('audioEnabled').onchange=()=>save('audioEnabled',$('audioEnabled').checked);$('open-auth').onclick=()=>call('open-auth');$('open-log').onclick=()=>call('open-log');bindPeripherals();
+  $('audioEnabled').checked=config.audioEnabled!==false;$('audioEnabled').onchange=()=>save('audioEnabled',$('audioEnabled').checked);$('open-auth').onclick=()=>call('open-auth');$('open-log').onclick=()=>call('open-log');bindPeripherals(peripheralSnapshot&&peripheralSnapshot.sequence>(r.peripheral?.sequence??-1)?peripheralSnapshot:r.peripheral);
   $('autoReconnect').checked=config.autoReconnect===true;$('autoReconnect').onchange=()=>save('autoReconnect',$('autoReconnect').checked);
   $('refresh-status').onclick=async()=>{const value=await call('state');if(value.ok){text('auth-status',value.auth?'文件已就绪，等待iPhone验证':'缺少文件');logs.length=0;for(const item of value.diagnostics||[])logs.push(diagnosticLine(item));renderLogs();updateState=value.updates||updateState;renderUpdates()}};
   $('hotspot-settings').onclick=()=>call(config.wirelessMode==='lan'?'settings-location':'settings-hotspot');$('bluetooth-settings').onclick=()=>call('settings-bluetooth');$('refresh-bt').onclick=bluetooth;$('refresh-network').onclick=networks;$('refresh-displays').onclick=displays;$('refresh-audio').onclick=()=>audioDevices(true);

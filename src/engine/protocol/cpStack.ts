@@ -113,6 +113,30 @@ const PLIST_CONTENT_TYPE = 'application/x-apple-binary-plist'
 const PAIRING_CONTENT_TYPE = 'application/pairing+tlv8'
 const OCTET_CONTENT_TYPE = 'application/octet-stream'
 
+export interface PeripheralRequest {
+  epoch: number
+  command: 'siri' | 'knob'
+  action?: 'rotate' | 'back' | 'select'
+  steps?: number
+  down?: boolean
+  cleanup?: boolean
+  cancelPending?: boolean
+  expiresAt?: number
+}
+export interface PeripheralResult { status: 'written' | 'rejected' | 'unknown'; reason?: string }
+interface PeripheralWrite {
+  request: PeripheralRequest
+  reply: (result: PeripheralResult) => void
+  expiresAt: number
+  initialization: boolean
+  settled: boolean
+  callbackComplete: boolean
+  draining: boolean
+  started: boolean
+  timer?: ReturnType<typeof setTimeout>
+  removeDrain?: () => void
+}
+
 /** Per-connection handshake + session state. */
 interface CpSession {
   pairSetup: PairSetup
@@ -196,6 +220,13 @@ export class CpStack extends EventEmitter {
   /** True while this phone is the one whose audio reaches the sink. */
   private _audioActive = false
   private _mainVideoPaused = false
+  private _controlEpoch = 0
+  private _controlSocket: net.Socket | null = null
+  private _controlReady = false
+  private _selectDown = false
+  private _peripheralInitializing = false
+  private _peripheralFlight: PeripheralWrite | null = null
+  private _peripheralQueue: PeripheralWrite[] = []
   /** The Windows audio receivers, so its start report finds the right stream. */
   private readonly _audioById = new Map<
     number,
@@ -216,6 +247,7 @@ export class CpStack extends EventEmitter {
 
   stop(): void {
     this._closing = true
+    this._syncPeripheralChannel()
     // Tear down live sessions (closes the iAP2-over-CarPlay tunnel to the Windows iAP2 link,
     // so its session count drops and the network-session watcher can reconnect).
     for (const sock of [...this._conns]) sock.destroy()
@@ -353,6 +385,7 @@ export class CpStack extends EventEmitter {
     }
     session.recordResponseSent=false
     session.pendingEvents=[]
+    this._syncPeripheralChannel()
     session.iapTunnel?.stop()
     session.iapRelay?.destroy()
     session.audioMeta = []
@@ -406,6 +439,183 @@ export class CpStack extends EventEmitter {
     const session = this._liveSession
     return !this._closing && !!session && !session.closed && !session.ended &&
       !session.endRequested && session.setupComplete && session.deviceAccepted && session.pairVerify.verified
+  }
+
+  peripheralState(): { ready: boolean; epoch: number; speechActive: boolean | undefined; selectDown: boolean } {
+    return { ready: this._controlReady && this._canWritePeripheral(), epoch: this._controlEpoch,
+      speechActive: this.hasVerifiedSession ? this._speechActive : undefined, selectDown: this._selectDown }
+  }
+
+  private _publishPeripheral(): void { this.emit('peripheral-state', this.peripheralState()) }
+
+  private _canWritePeripheral(): boolean {
+    const s = this._liveSession, socket = this._controlSocket
+    return this.hasVerifiedSession && !!s && s === this._active && s.recordResponseSent &&
+      !!s.eventCipher && !!socket && s.eventSock === socket && socket.writable &&
+      !socket.destroyed && !socket.writableEnded
+  }
+
+  private _settlePeripheral(item: PeripheralWrite, result: PeripheralResult): void {
+    if (item.settled) return
+    item.settled = true
+    try { item.reply(result) } catch { /* A closed worker IPC must not kill the media session. */ }
+  }
+
+  private _discardPeripheral(reason: string): void {
+    const flight = this._peripheralFlight
+    const queued = this._peripheralQueue.splice(0)
+    this._peripheralFlight = null
+    this._peripheralInitializing = false
+    this._controlReady = false
+    this._selectDown = false
+    if (flight) {
+      clearTimeout(flight.timer); flight.removeDrain?.()
+      this._settlePeripheral(flight, { status: flight.started ? 'unknown' : 'rejected', reason })
+    }
+    for (const item of queued) {
+      clearTimeout(item.timer)
+      this._settlePeripheral(item, { status: 'rejected', reason })
+    }
+  }
+
+  private _syncPeripheralChannel(): void {
+    const s = this._active
+    const socket = !this._closing && s && !s.closed && !s.ended && !s.endRequested &&
+      s.eventSock && !s.eventSock.destroyed && s.eventSock.writable && !s.eventSock.writableEnded ? s.eventSock : null
+    if (socket !== this._controlSocket) {
+      this._controlSocket = socket
+      this._controlEpoch++
+      this._discardPeripheral('channel-changed')
+      this._publishPeripheral()
+    }
+    if (!this._canWritePeripheral()) {
+      if (this._controlReady || this._peripheralInitializing) {
+        this._discardPeripheral('not-ready')
+        this._publishPeripheral()
+      }
+      return
+    }
+    if (!this._controlReady && !this._peripheralInitializing) {
+      this._peripheralInitializing = true
+      // A newly encrypted event connection must never inherit the previous select state.
+      this._enqueuePeripheral({ epoch: this._controlEpoch, command: 'knob', action: 'select', down: false }, () => {}, true)
+    }
+  }
+
+  dispatchPeripheral(request: PeripheralRequest, reply: (result: PeripheralResult) => void): void {
+    const reject = (reason: string) => reply({ status: 'rejected', reason })
+    if (request.epoch !== this._controlEpoch) { reject('channel-changed'); return }
+    if (!this._controlReady || !this._canWritePeripheral()) { reject('not-ready'); return }
+    const cleanup = request.cleanup === true && request.command === 'knob' && request.action === 'select' && request.down === false
+    const valid = request.command === 'siri' || request.command === 'knob' && (
+      request.action === 'back' || request.action === 'select' && typeof request.down === 'boolean' ||
+      request.action === 'rotate' && Number.isSafeInteger(request.steps) && request.steps !== 0 && Math.abs(request.steps!) <= 12)
+    if (!valid || request.cleanup && !cleanup || request.cancelPending && !cleanup) { reject('invalid-action'); return }
+    if (request.expiresAt !== undefined && (!Number.isFinite(request.expiresAt) || request.expiresAt <= Date.now())) { reject('expired'); return }
+    if (cleanup && request.cancelPending) {
+      // Authoritative owner cleanup invalidates all not-yet-written gestures before release.
+      for (const item of this._peripheralQueue.splice(0)) {
+        clearTimeout(item.timer); this._settlePeripheral(item, { status: 'rejected', reason: 'cancelled' })
+      }
+    } else if (cleanup ? this._peripheralQueue.some(item => item.request.cleanup) :
+      this._controlSocket!.writableNeedDrain || this._peripheralQueue.length >= 12 ||
+      request.command === 'siri' && [this._peripheralFlight, ...this._peripheralQueue].some(item => item?.request.command === 'siri')) {
+      reject('busy'); return
+    }
+    this._enqueuePeripheral(request, reply, false)
+  }
+
+  releasePeripheral(): Promise<PeripheralResult> {
+    return new Promise(resolve => this.dispatchPeripheral({ epoch: this._controlEpoch, command: 'knob',
+      action: 'select', down: false, cleanup: true, cancelPending: true, expiresAt: Date.now() + 100 }, resolve))
+  }
+
+  private _enqueuePeripheral(request: PeripheralRequest, reply: (result: PeripheralResult) => void, initialization: boolean): void {
+    const expiresAt = Math.min(request.expiresAt ?? Infinity, Date.now() + 200)
+    const item: PeripheralWrite = { request: { ...request }, reply, expiresAt, initialization,
+      settled: false, callbackComplete: false, draining: false, started: false }
+    item.timer = setTimeout(() => {
+      if (this._peripheralFlight === item) this._failPeripheral('expired')
+      else {
+        const index = this._peripheralQueue.indexOf(item)
+        if (index < 0) return
+        this._peripheralQueue.splice(index, 1)
+        this._settlePeripheral(item, { status: 'rejected', reason: 'expired' })
+      }
+    }, Math.max(1, expiresAt - Date.now()))
+    item.timer.unref?.()
+    this._peripheralQueue.push(item)
+    this._pumpPeripheral()
+  }
+
+  private _failPeripheral(reason: string): void {
+    const socket = this._controlSocket
+    this._discardPeripheral(reason)
+    // A partial/unknown press cannot be retried safely on this cipher generation.
+    socket?.destroy()
+    this._syncPeripheralChannel()
+  }
+
+  private _pumpPeripheral(): void {
+    if (this._peripheralFlight || !this._peripheralQueue.length) return
+    if (!this._canWritePeripheral()) { this._discardPeripheral('not-ready'); this._publishPeripheral(); return }
+    const socket = this._controlSocket!, session = this._liveSession!
+    const item = this._peripheralQueue.shift()!
+    if (item.expiresAt <= Date.now() || item.request.epoch !== this._controlEpoch) {
+      clearTimeout(item.timer); this._settlePeripheral(item, { status: 'rejected', reason: 'expired' }); this._pumpPeripheral(); return
+    }
+    this._peripheralFlight = item
+    const resume = () => {
+      if (this._peripheralFlight !== item) return
+      item.draining = false
+      advance()
+    }
+    const advance = () => {
+      if (this._peripheralFlight !== item || !item.callbackComplete || item.draining) return
+      clearTimeout(item.timer); item.removeDrain?.(); this._peripheralFlight = null
+      if (item.initialization) {
+        this._peripheralInitializing = false
+        this._controlReady = true
+        this._publishPeripheral()
+      }
+      this._pumpPeripheral()
+    }
+    const write = () => {
+      if (this._peripheralFlight !== item || !this._canWritePeripheral()) return
+      try {
+        item.started = true
+        const r = item.request
+        const hid = (state: KnobState) => encodeBplist({ type: 'hidSendReport', uuid: KNOB_HID_UID.toString(16), hidReport: knobReport(state) })
+        const bodies = r.command === 'siri'
+          ? [2, 3].map(siriAction => encodeBplist({ type: 'requestSiri', params: { siriAction } }))
+          : r.action === 'select' ? [hid({ select: r.down })]
+          : [hid(r.action === 'back' ? { back: true } : { wheel: r.steps }), hid({})]
+        // Encode at the write boundary only. Each action preserves its original CSeq and
+        // cipher frames, but one socket.write prevents another peripheral splitting a pair.
+        const wire = Buffer.concat(bodies.map(body => session.eventCipher!.encrypt(this._eventCommandMessage(session, body))))
+        let returned = false
+        const complete = (error?: Error | null) => {
+          if (!returned) { queueMicrotask(() => complete(error)); return }
+          if (this._peripheralFlight !== item) return
+          if (error || !this._canWritePeripheral() || item.request.epoch !== this._controlEpoch) { this._failPeripheral('write-failed'); return }
+          item.callbackComplete = true
+          if (r.command === 'knob') this._selectDown = r.action === 'select' && r.down === true
+          this._settlePeripheral(item, { status: 'written' })
+          advance()
+        }
+        item.draining = !socket.write(wire, complete)
+        returned = true
+        if (item.draining) {
+          socket.once('drain', resume)
+          item.removeDrain = () => socket.removeListener('drain', resume)
+        }
+      } catch { this._failPeripheral('write-failed') }
+    }
+    if (socket.writableNeedDrain) {
+      // Only reserved cleanup/initialization can wait here. Regular new input is rejected.
+      socket.once('drain', write)
+      item.removeDrain = () => socket.removeListener('drain', write)
+    } else write()
   }
 
   /** Sets the level of every stream of this audioType in Windows. */
@@ -499,6 +709,7 @@ export class CpStack extends EventEmitter {
       if (this.deviceFilter && (!session.deviceAccepted || !session.setupComplete)) return { status: 403 }
       console.log('[cpStack] RECORD (session started)')
       this._liveSession = session
+      this._syncPeripheralChannel()
       // Event commands are only valid once the session has started (older iOS stalls
       // the bring-up ~5s on a POST /command sent before RECORD). Push the initial
       // night mode now, not on event-channel connect.
@@ -593,6 +804,7 @@ export class CpStack extends EventEmitter {
       this._speechActive = active
       console.log(`[cpStack] Siri speech ${active ? 'active' : 'done'}`)
       this.emit('speech-active', active)
+      this._publishPeripheral()
     }
   }
 
@@ -811,6 +1023,7 @@ export class CpStack extends EventEmitter {
         this.emit('protocol-state','事件通道已连接','')
         if(session.recordResponseSent)for(const body of session.pendingEvents.splice(0))this._sendEventCommand(session,body)
         this._active = session
+        this._syncPeripheralChannel()
         let enc: Buffer = Buffer.alloc(0)
         let plain: Buffer = Buffer.alloc(0)
         s.on('data', (chunk: Buffer) => {
@@ -837,6 +1050,7 @@ export class CpStack extends EventEmitter {
             session.eventSock = null
             session.eventCipher = null
             if (this._active === session) this._active = null
+            this._syncPeripheralChannel()
           }
         })
       })
@@ -880,13 +1094,14 @@ export class CpStack extends EventEmitter {
 
   /** Momentary knob event: send the pressed state, then a released (all-zero) report. */
   sendKnob(state: KnobState, momentary = true): void {
-    this._sendHidReport(KNOB_HID_UID, knobReport(state))
-    if (momentary) this._sendHidReport(KNOB_HID_UID, knobReport({}))
+    if (!momentary) { this.sendKnobSelect(!!state.select); return }
+    this.dispatchPeripheral({ epoch: this._controlEpoch, command: 'knob',
+      action: state.back ? 'back' : 'rotate', steps: state.wheel }, () => {})
   }
 
   /** Hold or release the knob select button (no auto-release). */
   sendKnobSelect(down: boolean): void {
-    this._sendHidReport(KNOB_HID_UID, knobReport({ select: down }))
+    this.dispatchPeripheral({ epoch: this._controlEpoch, command: 'knob', action: 'select', down }, () => {})
   }
 
   /** Momentary media key: send the index, then release (0). */
@@ -904,14 +1119,7 @@ export class CpStack extends EventEmitter {
   /** Invokes Siri as a dedicated Siri button (R6 3.3.7.1.2): buttonDown(2) then buttonUp(3),
    *  sent as one momentary click. */
   invokeSiri(): void {
-    const s = this._active
-    if (!s) {
-      console.log('[cpStack] invokeSiri: no active event connection, ignoring')
-      return
-    }
-    console.log('[cpStack] invokeSiri: requestSiri buttonDown+buttonUp (click)')
-    this._sendEventCommand(s, encodeBplist({ type: 'requestSiri', params: { siriAction: 2 } }))
-    this._sendEventCommand(s, encodeBplist({ type: 'requestSiri', params: { siriAction: 3 } }))
+    this.dispatchPeripheral({ epoch: this._controlEpoch, command: 'siri' }, () => {})
   }
 
   /** Send a bplist command to the phone over the encrypted event channel. */
@@ -942,18 +1150,22 @@ export class CpStack extends EventEmitter {
     if(!session.heartbeat){session.lastPeerReadNs=process.hrtime.bigint();session.heartbeat=setInterval(()=>this._checkHeartbeat(session),1000);session.heartbeat.unref?.()}
     for(const body of session.pendingEvents.splice(0))this._sendEventCommand(session,body)
     this._openIapMessageRelay(session)
+    this._syncPeripheralChannel()
   }
 
   private _sendEventCommand(s: CpSession, body: Buffer): void {
     if(!s.recordResponseSent||!s.eventSock||!s.eventCipher){if(s.pendingEvents.length>=64)throw new Error('事件通道发送队列超限');s.pendingEvents.push(body);return}
+    s.eventSock.write(s.eventCipher.encrypt(this._eventCommandMessage(s, body)))
+  }
+
+  private _eventCommandMessage(s: CpSession, body: Buffer): Buffer {
     s.eventCseq++
     const head =
       `POST /command RTSP/1.0\r\n` +
       `Content-Type: ${PLIST_CONTENT_TYPE}\r\n` +
       `Content-Length: ${body.length}\r\n` +
       `CSeq: ${s.eventCseq}\r\n\r\n`
-    const msg = Buffer.concat([Buffer.from(head, 'utf8'), body])
-    s.eventSock.write(s.eventCipher.encrypt(msg))
+    return Buffer.concat([Buffer.from(head, 'utf8'), body])
   }
 
   private async _setupAudio(

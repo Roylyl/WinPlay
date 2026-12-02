@@ -13,7 +13,8 @@ import { FrameRateFallback } from './frameRateFallback'
 import { Accessory,IapLink } from './iap'
 import { NowPlaying } from './nowPlaying'
 import { setIapRelayFactory } from './relay'
-import { closeMedia,micPacket,reportAudioTransport } from './media'
+import { audioStreamVolume,closeMedia,micPacket,reportAudioTransport } from './media'
+import { createWorkerPeripheral } from './workerPeripheral'
 import { accessPointIdentifier, receiverNetwork } from './networkMode'
 import { HandoffRecovery } from './handoffRecovery'
 import { VideoFrameGate } from './videoFrameGate'
@@ -29,6 +30,7 @@ let playing:NowPlaying|undefined
 let bluetoothReleased=false
 const handshakeStatuses=new Set(['连接iPhone蓝牙RFCOMM服务','iPhone已接受配件识别','MFi认证已通过，等待CarPlay请求','已发送CarPlay参数，等待iPhone网络连接','CarPlay会话已建立，等待视频','已收到视频配置'])
 const status=(s:string,detail='')=>send({type:hadVideo&&handshakeStatuses.has(s)?'diagnostic':'status',status:s,detail})
+const peripheral=createWorkerPeripheral(send)
 let attemptStarted=0,totalVideoFrames=0,btReceivedBytes=0,btSentBytes=0,negotiations=0,lastStage='初始化'
 const errorInfo=(error:any)=>({code:error?.code,errno:error?.errno,syscall:error?.syscall,message:error instanceof Error?error.message:String(error||'')})
 const diagnostic=(stage:string,values:object={})=>{lastStage=stage;send({type:'diagnostic',status:'连接诊断：'+stage,detail:JSON.stringify({elapsedMs:Date.now()-attemptStarted,...values})})}
@@ -44,12 +46,12 @@ async function begin(cfg:any){attemptStarted=Date.now();settings=cfg;currentFps=
  const armVideoDeadline=()=>{if(videoDeadline)clearTimeout(videoDeadline);videoDeadline=setTimeout(()=>{if(!hadVideo&&!stopRequested){status(networkConfirmed?'CarPlay视频连接超时':'iPhone网络连接超时',networkConfirmed?'请检查当前无线模式的网络接口和防火墙':networkWaitDetail);shutdown()}},45000)}
  const deviceId=accessoryDeviceId(identity.pubRaw)
  const icons=[256,512].map(size=>({widthPixels:size,heightPixels:size,data:fs.readFileSync(path.join(process.env.WINPLAY_RESOURCES!,'icons',`winplay-${size}.png`))}))
- const config={networkScope:nic.scope,deviceName:'WinPlay',deviceId,btMac:bt.adapter,sourceVersion:'950.7.1',hevc:false,h264:true,main:{widthPixels:cfg.width,heightPixels:cfg.height,fps:cfg.fps,primaryInputDevice:1,viewArea:{top:0,bottom:0,left:0,right:0},safeArea:{top:0,bottom:0,left:0,right:0},safeAreaDrawOutside:true},port:17000,entertainmentSampleRate:48000 as const,audioVolume:(type:number)=>type===2?settings.callVolume:type===1?1:settings.mediaVolume,audioDevice:()=>settings.outputDevice||undefined,audioInputDevice:()=>settings.inputDevice||undefined,mfi:signer,oemLabel:'WinPlay',icons,rightHandDrive:false}
+ const config={networkScope:nic.scope,deviceName:'WinPlay',deviceId,btMac:bt.adapter,sourceVersion:'950.7.1',hevc:false,h264:true,main:{widthPixels:cfg.width,heightPixels:cfg.height,fps:cfg.fps,primaryInputDevice:1,viewArea:{top:0,bottom:0,left:0,right:0},safeArea:{top:0,bottom:0,left:0,right:0},safeAreaDrawOutside:true},port:17000,entertainmentSampleRate:48000 as const,audioVolume:(type:number)=>audioStreamVolume(type,settings),audioDevice:()=>settings.outputDevice||undefined,audioInputDevice:()=>settings.inputDevice||undefined,mfi:signer,oemLabel:'WinPlay',icons,rightHandDrive:false}
  let activeLink:IapLink,bootstrapAccessory:Accessory|undefined;const accessories=new Set<Accessory>(),openLinks=new Set<IapLink>()
  const applyGuard=(fps:number)=>{config.main.fps=fps;currentFps=fps;guard=new FrameRateFallback(fps,next=>{
   if(stopRequested||hadVideo)return
   if(!bootstrapAccessory?.authenticated||!openLinks.has(bootstrapAccessory.link)){status('帧率回退失败，请重新启动接收','蓝牙交接通道已关闭，请选择60fps后重新启动接收。');shutdown();return}
-  active=undefined;videoOwner=undefined;accessory=bootstrapAccessory;activeLink=bootstrapAccessory.link;networkConfirmed=false
+  peripheral.select();active=undefined;videoOwner=undefined;accessory=bootstrapAccessory;activeLink=bootstrapAccessory.link;networkConfirmed=false
   for(const stack of [...sessions])stack.stop();sessions.clear();applyGuard(next);guard?.negotiationStarted();if(next<=60)armVideoDeadline();send({type:'requested-fps',requested:settings.fps,attempt:next})
   bootstrapAccessory.startCarPlay(true).then(sent=>{if(!sent&&!stopRequested){status('帧率回退失败，请重新启动接收');shutdown()}}).catch(error=>{if(!stopRequested){diagnostic('帧率回退参数发送失败',errorInfo(error));status('帧率回退失败，请重新启动接收');shutdown()}})
  })};applyGuard(cfg.fps)
@@ -58,7 +60,7 @@ async function begin(cfg:any){attemptStarted=Date.now();settings=cfg;currentFps=
   stack.on('session-active',()=>{
    if(stopRequested||!sessions.has(stack)||!stack.hasVerifiedSession)return
    if(active&&active!==stack){diagnostic('拒绝额外会话',{connection:connectionId});stack.stop();return}
-   const first=active!==stack;active=stack
+   const first=active!==stack;active=stack;peripheral.select(stack)
    // TCP probes do not establish a session. Suppress bootstrap only after
    // pair-verify, target-device selection and the authenticated RECORD request.
    networkConfirmed=true;handoffRecovery?.networkConnected();if(networkDeadline){clearTimeout(networkDeadline);networkDeadline=undefined}if(first&&currentFps<=60)armVideoDeadline()
@@ -69,13 +71,13 @@ async function begin(cfg:any){attemptStarted=Date.now();settings=cfg;currentFps=
   stack.on('video-ended',()=>{if(hadVideo&&!stopRequested&&active===stack){videoGate?.recover('reconnect');if(videoRecovery)clearTimeout(videoRecovery);status('视频通道正在重新连接');videoRecovery=setTimeout(()=>{status('视频通道恢复超时');shutdown()},8000)}})
   stack.on('session-ended',()=>{
    diagnostic('CarPlay会话结束',{connection:connectionId,wasActive:active===stack,videoReceived:hadVideo});
-   sessions.delete(stack);const wasActive=active===stack;if(wasActive)active=undefined;stack.stop()
+   sessions.delete(stack);const wasActive=active===stack;if(wasActive){peripheral.select();active=undefined}stack.stop()
    if(stopRequested||!wasActive)return
    if(hadVideo){if(wasActive)shutdown();return}
    if(wasActive&&currentFps<=60){status('iPhone结束连接，未收到视频，请重新启动接收');shutdown()}
    else guard?.failed()
   })
-  stack.on('connection-closed',()=>{sessions.delete(stack);controlSockets.delete(socket);controlConnections=controlSockets.size;if(active===stack)active=undefined;if(videoOwner===stack)videoOwner=undefined;if(!controlConnections&&!networkConfirmed&&!stopRequested)bonjour?.announce()})
+  stack.on('connection-closed',()=>{sessions.delete(stack);controlSockets.delete(socket);controlConnections=controlSockets.size;if(active===stack){peripheral.select();active=undefined}if(videoOwner===stack)videoOwner=undefined;if(!controlConnections&&!networkConfirmed&&!stopRequested)bonjour?.announce()})
   stack.on('host-ui-requested',()=>{if(active===stack)send({type:'show-settings'})});stack.on('error',(error:any)=>{diagnostic('CarPlay协议错误',{connection:connectionId,...errorInfo(error)});if(!active||active===stack)status('CarPlay协议错误，请重新启动接收')})
   stack.on('protocol-state',(stage:string,detail:string)=>{if(!active||active===stack)status(stage,detail)});stack.deviceFilter=id=>(!active||active===stack)&&id.replace(/[^a-f0-9]/gi,'').toLowerCase()===cfg.targetBluetooth.replace(/[^a-f0-9]/gi,'').toLowerCase();
   stack.attachSocket(socket)
@@ -116,8 +118,24 @@ async function begin(cfg:any){attemptStarted=Date.now();settings=cfg;currentFps=
  ticker=setInterval(()=>{videoGate?.tick();send({type:'metrics',requested:settings.fps,attempt:currentFps,receivedFps:receivedFrames});receivedFrames=0;if(++videoDiagnosticTick%10===0)reportAudioTransport();if(videoDiagnosticTick%10===0&&videoGate)send({type:'video-diagnostic',...videoGate.diagnostics()});if(playing)send({type:'position',positionMs:playing.position()})},1000)
  send({type:'started',requested:cfg.fps});status(cfg.wirelessMode==='lan'?'局域网接收已启动，请确认两端在同一Wi-Fi':'本机热点接收已启动，请让iPhone接入Windows移动热点')
 }
-function shutdown(){if(stopRequested)return;diagnostic('接收结束汇总',{lastStage,controlConnections,negotiations,totalVideoFrames,btReceivedBytes,btSentBytes,videoReceived:hadVideo,authenticated:!!accessory?.authenticated});stopRequested=true;videoGate?.close();videoGate=undefined;videoOwner=undefined;playing?.close();guard?.cancel();handoffRecovery?.cancel();if(networkDeadline)clearTimeout(networkDeadline);if(videoRecovery)clearTimeout(videoRecovery);if(ticker)clearInterval(ticker);if(videoDeadline)clearTimeout(videoDeadline);for(const stack of [...sessions])stack.stop();sessions.clear();accessory?.close();setIapRelayFactory(undefined);bluetooth?.kill();closeMedia();bonjour?.destroy();server?.close();hadVideo=false;send({type:'stopped'});setTimeout(()=>process.exit(0),250).unref()}
+function shutdown(){
+ if(stopRequested)return
+ diagnostic('接收结束汇总',{lastStage,controlConnections,negotiations,totalVideoFrames,btReceivedBytes,btSentBytes,videoReceived:hadVideo,authenticated:!!accessory?.authenticated})
+ stopRequested=true
+ videoGate?.close();videoGate=undefined;videoOwner=undefined;playing?.close();guard?.cancel();handoffRecovery?.cancel()
+ if(networkDeadline)clearTimeout(networkDeadline)
+ if(videoRecovery)clearTimeout(videoRecovery)
+ if(ticker)clearInterval(ticker)
+ if(videoDeadline)clearTimeout(videoDeadline)
+ void peripheral.release().then(()=>{
+  for(const stack of sessions)stack.stop()
+  sessions.clear();accessory?.close();setIapRelayFactory(undefined);bluetooth?.kill();closeMedia();bonjour?.destroy();server?.close();hadVideo=false
+  if(process.connected)send({type:'stopped'})
+  setTimeout(()=>process.exit(0),250).unref()
+ })
+}
 process.on('message',async(msg:any)=>{try{
+ if(peripheral.handle(msg))return
  if(msg.command==='start')await begin(msg.settings)
  if(msg.command==='stop')shutdown()
  if(msg.command==='request-keyframe')(active||videoOwner)?.forceMainKeyframe()
@@ -125,15 +143,9 @@ process.on('message',async(msg:any)=>{try{
  if(msg.command==='video-recover')videoGate?.recover(msg.reason==='ipc-overflow'?'ipc-overflow':'transport-overflow')
  if(msg.command==='touch'&&active){const {x,y,down}=msg;if(Number.isFinite(x)&&Number.isFinite(y))active.sendTouches([{x:Math.min(1,Math.max(0,x)),y:Math.min(1,Math.max(0,y)),down:!!down,id:0}])}
  if(msg.command==='media'&&Number.isInteger(msg.index)&&msg.index>=1&&msg.index<=5)active?.sendMedia(msg.index)
- if(msg.command==='siri')active?.invokeSiri()
- if(msg.command==='knob'&&active){
-  if(msg.action==='back')active.sendKnob({back:true})
-  if(msg.action==='press'&&typeof msg.down==='boolean')active.sendKnobSelect(msg.down)
-  if(msg.action==='rotate'&&Number.isInteger(msg.steps)&&msg.steps!==0&&Math.abs(msg.steps)<=12)active.sendKnob({wheel:msg.steps})
- }
  if(msg.command==='seek'&&playing&&Number.isFinite(msg.ms)&&playing.seek(msg.ms))accessory?.seek(Math.round(playing.state.positionMs))
  if(msg.command==='audio'){settings.mediaVolume=Math.min(1,Math.max(0,Number(msg.mediaVolume)));settings.callVolume=Math.min(1,Math.max(0,Number(msg.callVolume)));for(const s of sessions){s.setStreamVolume(3,settings.mediaVolume,0);s.setStreamVolume(4,settings.mediaVolume,0);s.setStreamVolume(2,settings.callVolume,0)}}
- if(msg.command==='mic')micPacket(msg.id,Buffer.from(msg.data),msg.samples)
+ if(msg.command==='mic'&&!stopRequested&&active?.hasVerifiedSession)micPacket(msg.id,msg.data,msg.samples)
  if(msg.command==='validate-auth'){validateAuthentication(Buffer.from(msg.key),Buffer.from(msg.cert));send({type:'auth-valid'})}
  if(msg.command==='import-auth'){validateAuthentication(Buffer.from(msg.key),Buffer.from(msg.cert));const dir=path.join(dataDir,'authentication');fs.mkdirSync(dir,{recursive:true});writeProtected(path.join(dir,'identity.pk8.dpapi'),Buffer.from(msg.key));writeProtected(path.join(dir,'certificate.p7b.dpapi'),Buffer.from(msg.cert));send({type:'auth-imported'});setTimeout(()=>process.exit(0),100)}
  }catch(e){diagnostic('命令执行失败',{command:msg.command,...errorInfo(e)});status((e as Error).message);shutdown()}})
