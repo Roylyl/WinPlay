@@ -231,6 +231,11 @@ process.on('message',msg=>{
     active.sendTouches([{x:clamp(msg.x),y:clamp(msg.y),down:!!msg.down,id:0}]);
   }
   if(msg?.command==='media'&&Number.isInteger(msg.index)&&msg.index>=1&&msg.index<=5)active?.sendMedia(msg.index);
+  if(msg?.command==='siri')active?.invokeSiri();
+  if(msg?.command==='knob'&&active){
+    if(msg.action==='press'&&typeof msg.down==='boolean')active.sendKnobSelect(msg.down);
+    if(msg.action==='rotate'&&Number.isInteger(msg.steps)&&msg.steps!==0&&Math.abs(msg.steps)<=12)active.sendKnob({wheel:msg.steps});
+  }
   if(msg?.command==='seek'&&playing&&Number.isFinite(msg.ms)&&playing.seek(msg.ms))accessory?.seek(Math.round(playing.state.positionMs));
   if(msg?.command==='mic'&&active&&Buffer.isBuffer(msg.data))micPacket(msg.id,msg.data,msg.samples);
   if(msg?.command==='audio'&&settings){

@@ -15,6 +15,7 @@
     <button class="nav active" data-page="connection"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M10 18h4M3 8a8 8 0 0 0 0 8M21 8a8 8 0 0 1 0 8"/></svg><span data-i18n="连接">连接</span></button>
     <button class="nav" data-page="display"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg><span data-i18n="显示">显示</span></button>
     <button class="nav" data-page="audio"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/></svg><span data-i18n="音频">音频</span></button>
+    <button class="nav" data-page="peripheral"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zM5 11v1a7 7 0 0 0 14 0v-1M12 18v3"/></svg><span data-i18n="车机外设模拟">车机外设模拟</span></button>
     <button class="nav" data-page="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span data-i18n="关于">关于</span></button>
     <button class="nav" data-page="donation"><svg viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8z"/></svg><span data-i18n="捐赠">捐赠</span></button>
   </nav>
@@ -117,6 +118,36 @@
   </div>
   <h2 class="section-title" data-i18n="正在播放">正在播放</h2>
   <div class="card"><div class="now-playing"><img id="artwork" alt="专辑封面" data-i18n-alt="专辑封面" hidden><div><strong id="track-title" data-i18n="等待iPhone上报媒体信息">等待iPhone上报媒体信息</strong><p id="track-artist"></p></div></div><input id="seek" type="range" min="0" max="1" value="0" disabled><div class="row"><small id="progress">00:00 / 00:00</small><div class="actions"><button id="previous" data-i18n="上一首">上一首</button><button id="playpause" data-i18n="播放/暂停">播放/暂停</button><button id="next" data-i18n="下一首">下一首</button></div></div></div>
+</section>
+<section id="peripheral" class="page" hidden>
+  <header><h1 data-i18n="车机外设模拟">车机外设模拟</h1></header>
+  <p class="caption" data-i18n="模拟语音按键与中控旋钮，操作会发送给当前CarPlay会话。">模拟语音按键与中控旋钮，操作会发送给当前CarPlay会话。</p>
+  <h2 class="section-title" data-i18n="语音按键">语音按键</h2>
+  <div class="card">
+    <div class="peripheral-panel">
+      <button id="voice-button" class="peripheral-button voice-button" type="button" data-i18n-aria="按下触发Siri语音助手" aria-label="按下触发Siri语音助手"><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6"/></svg><strong data-i18n="语音 / Siri">语音 / Siri</strong></button>
+      <div class="peripheral-detail">
+        <div class="mapping-row"><span data-i18n="IDEmu映射">IDEmu映射</span><code>ControlElementsMFL.CPTTButton1 · 1298 (0x0512)</code></div>
+        <div class="mapping-row"><span data-i18n="CarPlay动作">CarPlay动作</span><code>requestSiri · buttonDown + buttonUp</code></div>
+        <p class="caption" data-i18n="按下按钮向iPhone发送一次语音按键，相当于方向盘上的PTT按钮。">按下按钮向iPhone发送一次语音按键，相当于方向盘上的PTT按钮。</p>
+      </div>
+    </div>
+  </div>
+  <h2 class="section-title" data-i18n="旋钮映射">旋钮映射</h2>
+  <div class="card">
+    <div class="peripheral-panel">
+      <div id="knob" class="knob" role="slider" tabindex="0" data-i18n-aria="旋钮" aria-label="旋钮" aria-valuemin="-20" aria-valuemax="20" aria-valuenow="0"><div id="knob-face" class="knob-face"><span class="knob-mark"></span></div></div>
+      <div class="peripheral-detail">
+        <div class="actions"><button id="knob-left" type="button" data-i18n="逆时针一步">逆时针一步</button><button id="knob-right" type="button" data-i18n="顺时针一步">顺时针一步</button><button id="knob-press" type="button" data-i18n="旋钮按压">旋钮按压</button></div>
+        <div class="mapping-row"><span data-i18n="IDEmu映射">IDEmu映射</span><code>ControlElementsMFL.CRotarySteps · 3120 (0x0C30)</code></div>
+        <div class="mapping-row"><span data-i18n="按压映射">按压映射</span><code>ControlElementsMFL.CRotaryPress · 3121 (0x0C31)</code></div>
+        <div class="mapping-row"><span data-i18n="CarPlay动作">CarPlay动作</span><code>hidSendReport · wheel / select</code></div>
+        <p class="caption" data-i18n="在旋钮上滚轮或拖动可连续旋转，方向键也可操作；按住“旋钮按压”相当于按下旋钮选择键。">在旋钮上滚轮或拖动可连续旋转，方向键也可操作；按住“旋钮按压”相当于按下旋钮选择键。</p>
+      </div>
+    </div>
+    <p id="peripheral-feedback" class="caption result" data-i18n="需要启动接收后操作才会送达iPhone。">需要启动接收后操作才会送达iPhone。</p>
+  </div>
+  <div class="card"><p class="caption" data-i18n="映射名称参考IDEmu的MOST HMI映射；WinPlay通过CarPlay事件通道发送等效的HID与Siri命令。">映射名称参考IDEmu的MOST HMI映射；WinPlay通过CarPlay事件通道发送等效的HID与Siri命令。</p></div>
 </section>
 <section id="about" class="page" hidden>
   <header><h1 data-i18n="关于">关于</h1></header>
