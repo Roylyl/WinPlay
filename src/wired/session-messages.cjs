@@ -9,9 +9,9 @@ function messageIds(bytes) {
   return ids;
 }
 
-function wiredIdentity(config, usbMuxInterface) {
-  if (!Number.isInteger(usbMuxInterface) || usbMuxInterface < 0 || usbMuxInterface > 255) {
-    throw new Error('Expected the USBMUX interface from the active USB configuration.');
+function wiredIdentity(config, carPlayInterface) {
+  if (!Number.isInteger(carPlayInterface) || carPlayInterface < 0 || carPlayInterface > 255) {
+    throw new Error('Expected the CarPlay NCM interface from the active USB configuration.');
   }
   const attrs = fields(identification(config).subarray(6));
   attrs.delete(17); // Bluetooth transport
@@ -23,7 +23,7 @@ function wiredIdentity(config, usbMuxInterface) {
   attrs.set(8, Buffer.from([2]));
   attrs.set(16, Buffer.concat([
     param(0, u16(0)), param(1, str('USBHostTransport')), param(2),
-    param(3, Buffer.from([usbMuxInterface])), param(4)
+    param(3, Buffer.from([carPlayInterface])), param(4)
   ]));
   return csm(0x1d01, [...attrs].sort(([first], [second]) => first - second).map(([id, bytes]) => param(id, bytes)));
 }

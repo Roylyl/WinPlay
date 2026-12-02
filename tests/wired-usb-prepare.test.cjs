@@ -2,10 +2,27 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { prepareUsbParent } = require('../src/wired/prepare.cjs');
+const { prepareUsbParent, planWindowsNcm } = require('../src/wired/prepare.cjs');
 
 const parent = 'USB\\VID_05AC&PID_1901\\SIMULATED';
 const ordinary = { activeValue: 3, activeUsbMuxInterface: 0, configurations: [{ mediaEndpoints: false }] };
+
+test('prepare the Windows NCM selection before switching a recognized cold iPhone layout',()=>{
+  const configurations=[
+    {value:1,configurationIndex:0},
+    {value:2,configurationIndex:1},
+    {value:3,configurationIndex:2,usbMuxInterface:0},
+    {value:4,configurationIndex:3,usbMuxInterface:2,appleEthernet:true}
+  ];
+  const report={activeValue:4,activeUsbMuxInterface:2,configurations};
+  assert.deepEqual(planWindowsNcm(report),{
+    ordinaryIndex:2,ordinaryValue:3,ordinaryMux:0,preferredIndex:4,preferredValue:5,
+    earlySetup:true,activeValue:4,activeMux:2
+  });
+  assert.throws(()=>planWindowsNcm({...report,configurations:configurations.slice(0,3)}),{code:'USB_NCM_NOT_READY'});
+  assert.equal(planWindowsNcm({...report,selected:{configurationIndex:4,value:5}}).earlySetup,false);
+  assert.throws(()=>planWindowsNcm({...report,selected:{configurationIndex:5,value:6,appleEthernet:true}}),{code:'USB_NCM_NOT_READY'});
+});
 
 test('USB preparation reads by default and puts only the selected parent and actual mux in the native request', () => {
   const calls = [];

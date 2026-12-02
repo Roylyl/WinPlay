@@ -111,8 +111,9 @@ static void pump(Ref service) {
 }
 int wmain(int argc,wchar_t**argv) {
  if(argc!=3 && argc!=4)return 2;
- bool identity=argc==4;
- if(identity && wcscmp(argv[3],L"--usb-identity-fd3")!=0)return 2;
+ const bool identity=argc==4 && wcscmp(argv[3],L"--usb-identity-fd3")==0;
+ const bool checkTrust=argc==4 && wcscmp(argv[3],L"--check-trust")==0;
+ if(argc==4 && !identity && !checkTrust)return 2;
  try {
   a=openAPI(argv[1]);
   if(wcscmp(argv[2],L"--check")==0){if(identity)privateLine("channel-ready\n");marker("api-ready");return 0;}
@@ -124,6 +125,7 @@ int wmain(int argc,wchar_t**argv) {
   check(a.connect(dev),"device-connect");marker("usb-connected");
   if(!a.paired(dev))throw Failure{"trust-required",0};check(a.validate(dev),"validate-pairing");
   check(a.startSession(dev),"lockdown-session");marker("trusted-session");
+  if(checkTrust){a.stopSession(dev);a.disconnect(dev);return 0;}
   if(identity)sendUsbIdentity(dev);
   Ref name=a.makeString(nullptr,"com.apple.carkit.service",0x08000100);if(!name)throw Failure{"service-name",0};
   Ref channel=nullptr;int rc=a.startService(dev,name,nullptr,&channel);a.release(name);

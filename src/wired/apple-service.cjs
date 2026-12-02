@@ -34,7 +34,7 @@ function localAppleRuntime(source) {
   }catch(error){clean();throw error;}
 }
 
-async function openAppleService(deviceId, signal) {
+async function resolveAppleRuntime(signal) {
   const common = path.join(process.env.CommonProgramFiles || 'C:\\Program Files\\Common Files','Apple','Mobile Device Support');
   const usable = dir => path.isAbsolute(dir) &&
     ['MobileDevice.dll','CoreFoundation.dll'].every(name=>fs.existsSync(path.join(dir,name)));
@@ -46,9 +46,33 @@ async function openAppleService(deviceId, signal) {
     const prefix=path.join(process.env.ProgramFiles || 'C:\\Program Files','WindowsApps','AppleInc.AppleDevices_').toLowerCase();
     directory=installed.find(dir=>dir.toLowerCase().startsWith(prefix)&&usable(dir));
   }
-  signal.throwIfAborted();
+  signal?.throwIfAborted();
   if (!directory) throw Error('请安装Apple设备应用，并在Windows中确认iPhone可以通过数据线访问。');
-  const local=directory===common?{directory,clean:()=>{}}:localAppleRuntime(directory);
+  return directory===common?{directory,clean:()=>{}}:localAppleRuntime(directory);
+}
+
+function bridgeError(output) {
+  const stage=/^carkit:failed stage=([a-z-]+) code=0x[0-9a-f]+\s*$/im.exec(output)?.[1];
+  if(stage==='trust-required')return Object.assign(Error('iPhone尚未信任这台电脑，请解锁并完成信任。'),{code:'USB_TRUST_REQUIRED'});
+  if(stage==='target-usb-not-found'||stage==='device-connect')return Object.assign(Error('Apple设备服务暂时无法访问这台iPhone。'),{code:'USB_MUX_NOT_READY'});
+  if(stage==='validate-pairing'||stage==='lockdown-session')return Object.assign(Error('Apple设备服务未能建立受信任的USB会话，请先在Apple设备应用中确认iPhone可以访问。'),{code:'USB_TRUST_SESSION_UNAVAILABLE'});
+  return Object.assign(Error('Apple有线控制服务未能就绪。'),{code:'USB_APPLE_SERVICE_FAILED'});
+}
+
+async function checkAppleTrust(deviceId,signal) {
+  const local=await resolveAppleRuntime(signal);
+  try{
+    await promisify(execFile)(nativePath('WinPlay.CarKit.exe'),[local.directory,String(deviceId),'--check-trust'],{
+      windowsHide:true,timeout:13000,signal
+    });
+  }catch(error){
+    if(signal?.aborted)throw error;
+    throw bridgeError(error.stderr||'');
+  }finally{local.clean()}
+}
+
+async function openAppleService(deviceId, signal) {
+  const local=await resolveAppleRuntime(signal);
   const child = spawn(nativePath('WinPlay.CarKit.exe'), [local.directory,String(deviceId),'--usb-identity-fd3'], {
     windowsHide:true, stdio:['pipe','pipe','pipe','pipe'], signal
   });
@@ -58,24 +82,20 @@ async function openAppleService(deviceId, signal) {
   stream.on('error',()=>{});
   const diagnostics=createInterface({input:child.stderr});
   const identities=createInterface({input:child.stdio[3]});
-  let phoneDeviceId, ready=false, failure='';
+  let phoneDeviceId, ready=false, failure;
   await new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>{child.kill();fail(Error('等待iPhone有线服务超时。'));},16000);
     function fail(error){clearTimeout(timer);reject(error);}
     function complete(){if(ready&&phoneDeviceId){clearTimeout(timer);resolve();}}
     child.on('error',()=>fail(Error('无法启动Apple有线服务。')));
-    child.once('exit',()=>fail(Error(failure)));
+    child.once('close',()=>fail(failure||Error('Apple有线服务提前结束。')));
     diagnostics.on('line',line=>{
       if(line==='carkit:service-ready'){ready=true;complete();}
-      if(line.startsWith('carkit:failed')){
-        failure=/trust-required|validate-pairing|lockdown-session/.test(line)
-          ?'请解锁iPhone，并在手机上确认信任这台电脑。'
-          :'iPhone没有打开有线CarPlay控制服务。';
-      }
+      if(line.startsWith('carkit:failed'))failure=bridgeError(line);
     });
     identities.on('line',line=>{if(/^(?:[\da-f]{2}:){5}[\da-f]{2}$/i.test(line)){phoneDeviceId=line;complete();}});
   }).catch(error=>{child.kill();throw error.message?error:Error('Apple有线服务提前结束。');});
   return {child,stream,phoneDeviceId};
 }
 
-module.exports={openAppleService,localAppleRuntime};
+module.exports={openAppleService,checkAppleTrust,localAppleRuntime};

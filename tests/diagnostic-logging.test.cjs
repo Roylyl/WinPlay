@@ -16,6 +16,7 @@ test('diagnostic events are retained and redacted before reaching both UI and di
  assert.ok(!events[0].detail.includes('192.168'));assert.match(events[0].detail,/10060/);
  assert.equal(scheduled(),1);context.flushDiagnostics();
  assert.equal(writes[0][0].attempt,'attempt-1');assert.ok(writes[0][0].elapsedMs>=20);
+ assert.equal(events[0].attempt,writes[0][0].attempt);assert.equal(events[0].time,writes[0][0].time);assert.equal(events[0].elapsedMs,writes[0][0].elapsedMs);
  assert.equal(writes[0][0].detail,events[0].detail);
 });
 test('retention keeps the newest 1000 records without writing every entry',()=>{

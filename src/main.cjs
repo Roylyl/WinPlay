@@ -8,6 +8,7 @@ const {retireReceiver}=require('./receiver-process.cjs');
 const {redactText,redactDiagnostics}=require('./diagnostic-redactor.cjs');
 const {createCurrentNetworkReader}=require('./wlan-reader.cjs');
 const {listUsbIphones,chooseUsbIphone}=require('./wired/iphone-target.cjs');
+const {prepareWiredConnection,hasPendingNcmRecovery}=require('./wired/prepare.cjs');
 app.commandLine.appendSwitch('disable-features','HardwareMediaKeyHandling,MediaSessionService');
 const {resolveConnectionSettings,refreshLanParameters}=require('./connection-settings.cjs');
 const {chooseCloseBehavior,validateCloseBehavior}=require('./close-behavior.cjs');
@@ -23,10 +24,13 @@ const validationDir=process.env.WINPLAY_TEST_OUTPUT||path.join(root,'docs/valida
 const native=app.isPackaged?path.join(resources,'native','WinPlay.Platform.exe'):path.join(root,'build/native/WinPlay.Platform.exe');
 const readCurrentNetwork=createCurrentNetworkReader({nativePath:native});
 const runtime=path.join(resources,'node/node.exe'),dataDir=path.join(app.getPath('userData'),'data');
-const defaults={language:'system',resolutionMode:'preset',strictPixels:false,fullScreen:false,closeBehavior:'ask',autoReconnect:false,autoStartUsb:true,connectionType:'wireless',wirelessMode:'hotspot',lanSsid:'',lanPassword:'',lanChannel:36,lanNetworkInterface:'',lanAccessPointMac:'',width:1280,height:720,fps:60,theme:'system',displayId:0,audioEnabled:true,mediaVolume:1,callVolume:1,inputDevice:'',outputDevice:'',ssid:'',password:'',channel:0,targetBluetooth:'',lastBluetooth:'',targetUsb:'',lastUsb:'',networkInterface:''};
+const defaults={language:'system',resolutionMode:'preset',strictPixels:false,fullScreen:false,closeBehavior:'ask',autoReconnect:false,autoStartUsb:true,wheelAsKnob:true,wheelReverseVertical:false,wheelReverseHorizontal:false,simulationBackEnabled:true,connectionType:'wireless',wirelessMode:'hotspot',lanSsid:'',lanPassword:'',lanChannel:36,lanNetworkInterface:'',lanAccessPointMac:'',width:1280,height:720,fps:60,theme:'system',displayId:0,audioEnabled:true,mediaVolume:1,callVolume:1,inputDevice:'',outputDevice:'',ssid:'',password:'',channel:0,targetBluetooth:'',lastBluetooth:'',targetUsb:'',lastUsb:'',networkInterface:''};
 let systemMedia,tray,updates,startController,nativeMonitorRead,nativeMonitorEpoch=0,nativeMonitors=[],updatePromptOpen=false,videoHidden=false;
 let displaySaveRevision=0;
-let wired={status:'idle',count:0},wiredScan,usbMonitor,autoUsbParent,wiredPhones=[];
+let wired={status:'idle',count:0},wiredScan,wiredPreparation,usbMonitor,autoUsbParent,wiredPhones=[];
+const wiredPreparingMessage='正在准备有线CarPlay，请等本次准备完成后重试。';
+const wiredRecoveryMessage='上次USB网卡准备未完成恢复，已暂停新的模式切换。重复确认信任无法恢复USB网卡。';
+const wiredMuxMessage='Windows已识别iPhone，正在等待Apple设备服务重新列出手机。';
 let videoClosePromptOpen=false,closePromptOpen=false,connectionEpoch=0,reconnecting=false;
 let settings={...defaults},main,video,engine,lastConfig,pendingFrames=[],videoReady=false,videoSized=false,videoDecoded=false,pendingVideoSettings,videoPixelSize,videoDisplayId,videoSizingTimer,running=false,closing=false;let diagnostics=[],stats={requested:60,attempt:60,receivedFps:0,decodedFps:0};
 function t(text){return I18n.translate(text,settings.language,app.getLocale())}
@@ -40,7 +44,7 @@ function flushDiagnostics(){clearTimeout(diagnosticWriteTimer);diagnosticWriteTi
 let updateStartupTimer,updateIntervalTimer;
 function checkAutomaticUpdate(notify=false){if(closing)return;updates.check({automatic:true,force:true}).then(value=>{if(notify&&value.automatic&&value.status==='发现新版本')promptUpdate().catch(()=>{})}).catch(()=>{})}
 function startUpdateChecks(){updateStartupTimer=setTimeout(()=>{if(closing)return;checkAutomaticUpdate(true);updateIntervalTimer=setInterval(()=>checkAutomaticUpdate(false),AUTO_CHECK_INTERVAL_MS);updateIntervalTimer.unref?.()},5000);updateStartupTimer.unref?.()}
-function log(status,detail='',diagnosticOnly=false){const entry={time:new Date().toISOString(),attempt:diagnosticAttempt||undefined,elapsedMs:diagnosticStarted?Date.now()-diagnosticStarted:undefined,status:redactText(status)||'应用状态',detail:redactText(detail)||''};diagnostics.push(entry);diagnostics=diagnostics.slice(-1000);if(!diagnosticWriteTimer)diagnosticWriteTimer=setTimeout(flushDiagnostics,250);send(diagnosticOnly||status.startsWith('连接诊断：')||status.startsWith('网络发现：')||['控制请求','流协商','控制命令','事件通道已连接','建立iAP网络链路','iAP网络数据通道已连接','视频接收端口已就绪','视频TCP通道已连接','音频运行统计','视频运行统计','网络接收端已就绪','网络控制连接已到达'].includes(status)?'diagnostic':'status',{status:entry.status,detail:entry.detail})}
+function log(status,detail='',diagnosticOnly=false){const entry={time:new Date().toISOString(),attempt:diagnosticAttempt||undefined,elapsedMs:diagnosticStarted?Date.now()-diagnosticStarted:undefined,status:redactText(status)||'应用状态',detail:redactText(detail)||''};diagnostics.push(entry);diagnostics=diagnostics.slice(-1000);if(!diagnosticWriteTimer)diagnosticWriteTimer=setTimeout(flushDiagnostics,250);send(diagnosticOnly||status.startsWith('连接诊断：')||status.startsWith('网络发现：')||['控制请求','流协商','控制命令','事件通道已连接','建立iAP网络链路','iAP网络数据通道已连接','视频接收端口已就绪','视频TCP通道已连接','音频运行统计','视频运行统计','网络接收端已就绪','网络控制连接已到达'].includes(status)?'diagnostic':'status',entry)}
 function restoreMain(){if(!main||main.isDestroyed())return;main.setSkipTaskbar(false);main.restore();main.show();main.focus()}
 function hideMain(){if(!main||main.isDestroyed())return;main.setSkipTaskbar(true);main.hide()}
 function hideVideo(){if(!video||video.isDestroyed())return;videoHidden=true;video.setSkipTaskbar(true);video.hide()}
@@ -177,12 +181,12 @@ function createVideo(config=pendingVideoSettings||settings){if(video&&!video.isD
  updateTray();video.on('minimize',()=>{videoHidden=true});video.on('restore',()=>{videoHidden=false});video.setMenu(null);video.webContents.setVisualZoomLevelLimits(1,1);video.webContents.on('before-input-event',(event,input)=>{if(input.type==='keyDown'&&input.key==='Escape'){event.preventDefault();minimizeVideo()}if((input.control||input.meta)&&['+','-','=','0'].includes(input.key))event.preventDefault()});setVideoPixels();
  video.on('close',async event=>{if(closing||!(running||reconnecting))return;event.preventDefault();if(videoClosePromptOpen)return;videoClosePromptOpen=true;const current=video,epoch=connectionEpoch;try{const choice=await dialog.showMessageBox(current,dialogText({type:'question',title:'断开CarPlay',message:'您确定要断开与iPhone的连接吗？',detail:'断开后将关闭CarPlay画面，并停止接收。',buttons:['断开连接','取消'],defaultId:1,cancelId:1,noLink:true}));if(choice.response===0&&video===current&&!current.isDestroyed()&&connectionEpoch===epoch)stop()}catch(e){if(video===current&&!current.isDestroyed())log('断开确认无法显示',e.message)}finally{videoClosePromptOpen=false}});
  video.loadFile(path.join(uiRoot,'video.html'));video.on('closed',()=>{video=undefined;videoReady=false;videoSized=false;videoDecoded=false;updateTray();if((running||reconnecting)&&!closing)stop()});video.webContents.setWindowOpenHandler(()=>({action:'deny'}));video.webContents.on('will-navigate',e=>e.preventDefault());
- video.webContents.on('did-finish-load',()=>{videoReady=true;video.webContents.setZoomFactor(1);video.webContents.send('event',{type:'video-viewport',width:videoPixelSize.width,height:videoPixelSize.height,fullScreen:videoPixelSize.fullScreen,strictPixels:videoPixelSize.strictPixels});if(lastConfig)video.webContents.send('event',lastConfig);for(const frame of pendingFrames)video.webContents.send('event',frame);pendingFrames=[]})
+ video.webContents.on('did-finish-load',()=>{videoReady=true;video.webContents.setZoomFactor(1);video.webContents.send('event',{type:'video-viewport',width:videoPixelSize.width,height:videoPixelSize.height,fullScreen:videoPixelSize.fullScreen,strictPixels:videoPixelSize.strictPixels});sendSimulationMouseSettings();if(lastConfig)video.webContents.send('event',lastConfig);for(const frame of pendingFrames)video.webContents.send('event',frame);pendingFrames=[]})
 }
 function closeVideo(){videoReady=false;videoDecoded=false;pendingFrames=[];lastConfig=undefined;if(video&&!video.isDestroyed()){const win=video;video=undefined;win.destroy()}updateTray()}
 function worker(connectionType){const entry=connectionType==='wired'?'src/wired/receiver.cjs':'build/engine/run.js';return fork(path.join(engineRoot,entry),[],{execPath:runtime,execArgv:[],windowsHide:true,stdio:['ignore','ignore','ignore','ipc'],serialization:'advanced',env:{...process.env,WINPLAY_DATA:dataDir,WINPLAY_NATIVE:native,WINPLAY_RESOURCES:resources}})}
 function updateWired(status,count=0,detail=''){
- const devices=wiredPhones.map(({key,name,suffix})=>({key,name,suffix}));
+ const devices=wiredPhones.map(({key,name,suffix,DeviceID})=>({key,name,suffix,ready:Number.isSafeInteger(DeviceID)}));
  const next={status,count,detail,devices};
  if(JSON.stringify(next)===JSON.stringify(wired))return wired;
  wired=next;
@@ -193,16 +197,23 @@ function wiredError(error){
  const message=String(error?.message||'');
  if(error?.code==='USB_MULTIPLE_IPHONES'||message.startsWith('Multiple USB iPhones'))return ['multiple','检测到多台iPhone，请选择要连接的USB设备。'];
  if(error?.code==='USB_IPHONE_NOT_FOUND')return ['not-found','所选iPhone未连接，请重新插线或选择其他USB设备。'];
- if(message.startsWith('No USB iPhone'))return ['not-found','请用数据线连接并解锁iPhone，在手机上确认信任。'];
+ if(message.startsWith('No USB iPhone'))return ['not-found','Windows未检测到USB连接的iPhone，请检查数据线。'];
+ if(error?.code==='USB_MUX_NOT_READY')return ['mux-pending',wiredMuxMessage];
+ if(error?.code==='USB_NCM_RECOVERY_REQUIRED')return ['driver-required',wiredRecoveryMessage];
+ if(error?.code==='USB_TRUST_REQUIRED'||error?.code==='USB_TRUST_SESSION_UNAVAILABLE')return ['error',message];
  if(error?.code==='USB_NCM_NOT_READY')return ['driver-required','iPhone已进入CarPlay模式，Windows未启动USB NCM网卡。请检查Apple设备驱动和Windows更新。'];
+ if(error?.code==='USB_NCM_DEDICATED_UNAVAILABLE')return ['driver-required','iPhone未提供独立的CarPlay USB网卡，接收已停止。'];
  if(error?.code==='USB_NCM_APPROVAL_REQUIRED')return ['driver-required','Windows需要管理员批准，才能为这台iPhone准备USB网卡。请启动接收并确认Windows提示。'];
- if(error?.code==='USB_MODE_FAILED')return ['error','无法通过Apple驱动启用有线CarPlay。请确认Apple设备服务可用，并在iPhone上解锁和确认信任。'];
- return ['error','无法确认有线iPhone，请检查数据线、手机信任状态和Apple设备服务。'];
+ if(error?.code==='USB_MODE_FAILED')return ['error','Apple驱动未能切换到CarPlay的USB配置。'];
+ if(error?.code==='USB_APPLE_SERVICE_FAILED')return ['error',message];
+ return ['error','无法匹配Windows的USB设备和Apple设备服务记录。'];
 }
 function refreshWired(){
  if(wiredScan)return wiredScan;
- wiredScan=listUsbIphones().then(phones=>{
+ wiredScan=listUsbIphones({waitForDevices:false,includePending:true}).then(phones=>{
   wiredPhones=phones;
+  if(hasPendingNcmRecovery())return updateWired('driver-required',phones.length,wiredRecoveryMessage);
+  if(!phones.some(phone=>Number.isSafeInteger(phone.DeviceID)))return updateWired('mux-pending',phones.length,wiredMuxMessage);
   return updateWired(phones.length===1?'ready':'multiple',phones.length);
  },error=>{
   wiredPhones=[];
@@ -212,27 +223,45 @@ function refreshWired(){
  return wiredScan;
 }
 async function checkAutomaticUsb(){
- if(closing||selfTest||running||settings.connectionType!=='wired'||wiredScan)return;
+ if(closing||selfTest||running||wiredPreparation||settings.connectionType!=='wired'||wiredScan)return;
  await refreshWired();
- if(closing||running||settings.connectionType!=='wired'||!settings.autoStartUsb)return;
- if(autoUsbParent&&!wiredPhones.some(phone=>phone.parentInstance===autoUsbParent))autoUsbParent=undefined;
+ if(closing||running||settings.connectionType!=='wired'||!settings.autoStartUsb||wired.status==='driver-required')return;
+ if(wired.status==='not-found'||wiredPhones.length&&!wiredPhones.some(phone=>phone.parentInstance===autoUsbParent))autoUsbParent=undefined;
  if(!wiredPhones.length)return;
  let target;
  try{target=chooseUsbIphone(wiredPhones,settings.targetUsb,settings.lastUsb)}
  catch{return}
- if(autoUsbParent===target.parentInstance||!authExists())return;
+ if(!Number.isSafeInteger(target.DeviceID)||autoUsbParent===target.parentInstance||!authExists())return;
  autoUsbParent=target.parentInstance;
  start({...settings},false,target).catch(()=>{});
 }
 function command(message){if(engine?.connected)engine.send(message)}
-let sessionEstablished=false,reconnectConfig,retiringReceiver;
+function sendSimulationMouseSettings(){
+ if(videoReady&&video&&!video.isDestroyed())video.webContents.send('event',{type:'simulation-mouse-settings',enabled:settings.wheelAsKnob,reverseVertical:settings.wheelReverseVertical,reverseHorizontal:settings.wheelReverseHorizontal,backEnabled:settings.simulationBackEnabled});
+}
+function handleKnobInput(sender,{action,steps,down}){
+ const fromVideo=sender===video?.webContents;
+ const focused=!fromVideo||video.isFocused();
+ if(action==='rotate'&&Number.isInteger(steps)&&Math.abs(steps)<=12){
+  if(!focused||(fromVideo&&!settings.wheelAsKnob))return;
+  if(steps!==0)command({command:'knob',action:'rotate',steps});
+  if(fromVideo)send('knob-wheel-motion',{steps});
+ }
+ if(action==='press'&&typeof down==='boolean'&&(!down||focused))command({command:'knob',action:'press',down});
+ if(action==='back'&&focused&&settings.simulationBackEnabled)command({command:'knob',action:'back'});
+}
+let sessionEstablished=false,videoRecovering=false,reconnectConfig,retiringReceiver;
 function retire(proc){const retirement={proc,promise:retireReceiver(proc).then(()=>true,error=>{log('接收进程退出失败',error.message);return false})};retiringReceiver=retirement;return retirement.promise}
 const passiveReconnect=new PassiveReconnect({attempt:async()=>{if(!settings.autoReconnect||closing||!reconnectConfig){passiveReconnect.cancel();return}log('连接诊断：自动重连开始');await start({...reconnectConfig,mediaVolume:settings.mediaVolume,callVolume:settings.callVolume,audioEnabled:settings.audioEnabled},true)},onWait:(seconds,attempt)=>{send('reconnect-wait',{seconds,attempt});log('无线连接已断开，等待自动重连','第'+attempt+'次尝试，将在'+seconds+'秒后检查网络和蓝牙。');updateTray()}});
 function passiveDisconnect(){const retry=settings.autoReconnect&&!closing&&reconnectConfig&&reconnectConfig.connectionType!=='wired'&&(sessionEstablished||passiveReconnect.active);sessionEstablished=false;if(engine){const previous=engine;engine=undefined;retire(previous)}stopped();if(retry)passiveReconnect.retry()}
-function stopped(){running=false;pendingVideoSettings=undefined;updateTray();closeVideo();stats={...stats,receivedFps:0,decodedFps:0,decodedWidth:0,decodedHeight:0};send('stopped');send('metrics',stats)}
+function stopped(){running=false;videoRecovering=false;pendingVideoSettings=undefined;updateTray();closeVideo();stats={...stats,receivedFps:0,decodedFps:0,decodedWidth:0,decodedHeight:0};send('stopped');send('metrics',stats)}
 function stop(){passiveReconnect.cancel();sessionEstablished=false;reconnectConfig=undefined;connectionEpoch++;startController?.abort();startController=undefined;reconnecting=false;if(engine){const previous=engine;engine=undefined;retire(previous)}stopped()}
 function handleEngineMessage(msg){
- if(msg.type==='status')log(msg.status,msg.detail)
+ if(msg.type==='status'){
+  if(msg.status==='视频通道正在重新连接')videoRecovering=true;
+  else if(msg.status==='正在接收CarPlay视频')videoRecovering=false;
+  log(msg.status,msg.detail)
+ }
  else if(msg.type==='diagnostic')log(msg.status,msg.detail,true)
  else if(msg.type==='audio-config'){const o=msg.opts||{};log('连接诊断：音频格式已协商',JSON.stringify({stream:msg.id,codec:o.codec,clockRate:o.clockRate,channels:o.channels,media:!!o.media}),true);send(msg.type,msg)}
  else if(msg.type==='video-config'){if(lastConfig?.generation!==msg.generation)pendingFrames=[];lastConfig=msg;if(videoReady)video.webContents.send('event',msg)}
@@ -249,9 +278,10 @@ async function start(config={...settings},automatic=false,scannedTarget){
  const target=selectedDisplay(config),size=videoSize(config,displayPixels(target));
  let resolved={...resolveConnectionSettings(config),width:size.width,height:size.height};
  const isWired=resolved.connectionType==='wired';
+ if(isWired&&wiredPreparation)throw Error(wiredPreparingMessage);
  if(!isWired&&!resolved.targetBluetooth)resolved.targetBluetooth=settings.lastBluetooth;
  validateSettings(resolved,{network:resolved.wirelessMode!=='hotspot'});
- const ticket=++connectionEpoch;diagnosticStarted=Date.now();diagnosticAttempt=diagnosticStarted.toString(36)+'-'+ticket;running=true;send('starting');updateTray();log('连接诊断：启动请求',JSON.stringify({version:app.getVersion(),windows:os.release(),arch:process.arch,mode:isWired?'wired':resolved.wirelessMode,width:size.width,height:size.height,requestedFps:resolved.fps,automaticPhone:!config.targetBluetooth,defaultOutput:!config.outputDevice,defaultInput:!config.inputDevice}),true);
+ const ticket=++connectionEpoch;diagnosticStarted=Date.now();diagnosticAttempt=diagnosticStarted.toString(36)+'-'+ticket;running=true;send('starting');updateTray();log('连接诊断：启动请求',JSON.stringify({version:app.getVersion(),windows:os.release(),arch:process.arch,mode:isWired?'wired':resolved.wirelessMode,width:size.width,height:size.height,requestedFps:resolved.fps,automaticPhone:!(isWired?config.targetUsb:config.targetBluetooth),automaticReconnect:automatic,defaultOutput:!config.outputDevice,defaultInput:!config.inputDevice}),true);
  try{
   pendingVideoSettings={...config};const controller=new AbortController();startController=controller;
   if(retiringReceiver){const previous=retiringReceiver;if(!await previous.promise&&previous.proc.exitCode==null&&previous.proc.signalCode==null)throw Error('旧接收进程尚未退出，请稍后重新启动接收');if(retiringReceiver===previous)retiringReceiver=undefined;if(connectionEpoch!==ticket||!running)return}
@@ -259,15 +289,19 @@ async function start(config={...settings},automatic=false,scannedTarget){
    updateWired('detecting');
    log('正在准备有线CarPlay');
    try{
-    const {prepareWiredConnection}=require('./wired/prepare.cjs');
-    resolved.wiredUsb=await prepareWiredConnection({
+    const preparation=prepareWiredConnection({
      signal:controller.signal,target:scannedTarget,targetKey:config.targetUsb,lastKey:config.lastUsb,
-     log:(stage,timing)=>log('连接诊断：'+stage,JSON.stringify(timing),true)
+     log:(stage,timing)=>{if(connectionEpoch===ticket)log('连接诊断：'+stage,JSON.stringify(timing),true)}
     });
+    wiredPreparation=preparation;
+    try{resolved.wiredUsb=await preparation}
+    finally{if(wiredPreparation===preparation)wiredPreparation=undefined}
    }catch(error){
     if(connectionEpoch!==ticket||controller.signal.aborted)return;
     const [status,detail]=wiredError(error);
-    updateWired(status,status==='driver-required'?1:status==='multiple'?2:0,detail);
+    updateWired(status,wiredPhones.length,detail);
+    const code=typeof error.code==='string'&&/^[A-Z0-9_]{1,80}$/.test(error.code)?error.code:undefined;
+    log('连接诊断：有线准备失败',JSON.stringify({status,code,...error.diagnostic}),true);
     throw Error(detail);
    }
    if(connectionEpoch!==ticket||!running)return;
@@ -309,8 +343,8 @@ async function start(config={...settings},automatic=false,scannedTarget){
   }
   startController=undefined;const proc=worker(resolved.connectionType);engine=proc;proc.selectedUsb=resolved.wiredUsb?.key;proc.selectedPhone=resolved.targetBluetooth;proc.connectionConfig={...config,connectionType:resolved.connectionType,targetBluetooth:resolved.targetBluetooth};
   proc.on('message',msg=>{if(engine===proc)handleEngineMessage(msg)});
-  proc.on('exit',code=>{if(engine!==proc)return;engine=undefined;if(running)log('接收已结束',code&&code!==0?'接收进程退出，请查看关于页日志':'');passiveDisconnect()});
-  proc.on('error',()=>{if(engine!==proc)return;log('接收进程无法启动');passiveDisconnect()});
+  proc.on('exit',(code,signal)=>{if(engine!==proc)return;engine=undefined;log('连接诊断：接收进程退出',JSON.stringify({code,signal,sessionEstablished,videoDecoded}),true);if(running)log(code||signal?'接收进程异常退出':'接收已结束');passiveDisconnect()});
+  proc.on('error',error=>{if(engine!==proc)return;log('连接诊断：接收进程启动失败',JSON.stringify({code:error.code,errno:error.errno}),true);log('接收进程无法启动');passiveDisconnect()});
   proc.send({command:'start',settings:resolved});
  }catch(e){if(connectionEpoch!==ticket)return;startController=undefined;log('启动接收失败',e.message);stopped();throw e}
 }
@@ -318,11 +352,11 @@ function validateSettings(s,{network=true}={}){if(![30,60,90,120].includes(s.fps
 function checkSender(event){const windows=[main,video].filter(Boolean);if(!windows.some(w=>!w.isDestroyed()&&w.webContents.id===event.sender.id))throw new Error('IPC来源无效')}
 function authExists(){return ['identity.pk8.dpapi','certificate.p7b.dpapi'].every(n=>fs.existsSync(path.join(dataDir,'authentication',n)))||['identity.pk8','certificate.p7b'].every(n=>fs.existsSync(path.join(resources,'authentication',n)))}
 ipcMain.handle('call',async(event,op,arg)=>{checkSender(event);try{switch(op){
- case 'state':return {ok:true,settings,wired,version:app.getVersion(),locale:app.getLocale(),architecture:process.arch,updates:updates?.state(),running:running||passiveReconnect.active,dark:nativeTheme.shouldUseDarkColors,auth:authExists(),stats,diagnostics};
+ case 'state':return {ok:true,settings,wired,version:app.getVersion(),locale:app.getLocale(),architecture:process.arch,updates:updates?.state(),running:running||passiveReconnect.active,connected:running&&sessionEstablished&&!videoRecovering,recoveringVideo:running&&videoRecovering,dark:nativeTheme.shouldUseDarkColors,auth:authExists(),stats,diagnostics};
  case 'wired-devices':return {ok:true,wired:await refreshWired()};
- case 'save':{const displayChange=['width','height','fullScreen','strictPixels','resolutionMode','displayId'].some(key=>Object.hasOwn(arg,key));const revision=displayChange?++displaySaveRevision:displaySaveRevision;if(arg.strictPixels===true||arg.fullScreen===true){await refreshDisplayCapabilities(()=>revision===displaySaveRevision);if(revision!==displaySaveRevision)return {ok:false,code:'display-save-superseded'};}if(Object.hasOwn(arg,'closeBehavior'))validateCloseBehavior(arg.closeBehavior);const allowed=Object.keys(defaults);const next={...settings};for(const key of allowed)if(Object.hasOwn(arg,key)&&typeof arg[key]===typeof defaults[key])next[key]=arg[key];if(!['system','zh-Hans','zh-Hant','en'].includes(next.language))throw Error('语言无效');if(!['system','light','dark'].includes(next.theme))throw new Error('主题无效');next.mediaVolume=Math.max(0,Math.min(1,next.mediaVolume));next.callVolume=Math.max(0,Math.min(1,next.callVolume));if(next.targetUsb&&!/^[a-f0-9]{64}$/.test(next.targetUsb))throw Error('USB设备选择无效');if(!['wireless','wired'].includes(next.connectionType))throw new Error('连接方式无效');if(!['hotspot','lan'].includes(next.wirelessMode))throw new Error('无线模式无效');if(displayChange){const physical=displayPixels(selectedDisplay(next));if(!physical.verified&&arg.strictPixels!==true&&arg.fullScreen!==true){next.strictPixels=false;next.fullScreen=false}videoSize(next,physical);}const languageChanged=next.language!==settings.language;save(next);settings=next;if(!settings.autoReconnect&&passiveReconnect.active){passiveReconnect.cancel();if(!running)stopped()}if(languageChanged){updateTray();send('language',{language:settings.language,locale:app.getLocale()})}nativeTheme.themeSource=settings.theme;send('appearance',{dark:nativeTheme.shouldUseDarkColors});command({command:'audio',mediaVolume:settings.mediaVolume,callVolume:settings.callVolume});send('audio-enabled',{enabled:settings.audioEnabled});if(!running)send('audio-devices',{inputDevice:settings.inputDevice,outputDevice:settings.outputDevice});return {ok:true,settings:{strictPixels:settings.strictPixels,fullScreen:settings.fullScreen}};}
+ case 'save':{const displayChange=['width','height','fullScreen','strictPixels','resolutionMode','displayId'].some(key=>Object.hasOwn(arg,key));const revision=displayChange?++displaySaveRevision:displaySaveRevision;if(arg.strictPixels===true||arg.fullScreen===true){await refreshDisplayCapabilities(()=>revision===displaySaveRevision);if(revision!==displaySaveRevision)return {ok:false,code:'display-save-superseded'};}if(Object.hasOwn(arg,'closeBehavior'))validateCloseBehavior(arg.closeBehavior);const allowed=Object.keys(defaults);const next={...settings};for(const key of allowed)if(Object.hasOwn(arg,key)&&typeof arg[key]===typeof defaults[key])next[key]=arg[key];if(!['system','zh-Hans','zh-Hant','en'].includes(next.language))throw Error('语言无效');if(!['system','light','dark'].includes(next.theme))throw new Error('主题无效');next.mediaVolume=Math.max(0,Math.min(1,next.mediaVolume));next.callVolume=Math.max(0,Math.min(1,next.callVolume));if(next.targetUsb&&!/^[a-f0-9]{64}$/.test(next.targetUsb))throw Error('USB设备选择无效');if(!['wireless','wired'].includes(next.connectionType))throw new Error('连接方式无效');if(!['hotspot','lan'].includes(next.wirelessMode))throw new Error('无线模式无效');if(displayChange){const physical=displayPixels(selectedDisplay(next));if(!physical.verified&&arg.strictPixels!==true&&arg.fullScreen!==true){next.strictPixels=false;next.fullScreen=false}videoSize(next,physical);}const languageChanged=next.language!==settings.language,mouseSettingsChanged=['wheelAsKnob','wheelReverseVertical','wheelReverseHorizontal','simulationBackEnabled'].some(key=>next[key]!==settings[key]);save(next);settings=next;if(mouseSettingsChanged)sendSimulationMouseSettings();if(!settings.autoReconnect&&passiveReconnect.active){passiveReconnect.cancel();if(!running)stopped()}if(languageChanged){updateTray();send('language',{language:settings.language,locale:app.getLocale()})}nativeTheme.themeSource=settings.theme;send('appearance',{dark:nativeTheme.shouldUseDarkColors});command({command:'audio',mediaVolume:settings.mediaVolume,callVolume:settings.callVolume});send('audio-enabled',{enabled:settings.audioEnabled});if(!running)send('audio-devices',{inputDevice:settings.inputDevice,outputDevice:settings.outputDevice});return {ok:true,settings:{strictPixels:settings.strictPixels,fullScreen:settings.fullScreen}};}
  case 'start':if(!authExists())throw new Error('请先在关于页导入有使用权限的配套认证材料');await start();return {ok:true};
- case 'restart':{if(!authExists())throw Error('请先导入认证文件');const target=selectedDisplay(),size=videoSize(settings,displayPixels(target));validateSettings({...resolveConnectionSettings(settings),width:size.width,height:size.height,targetBluetooth:settings.targetBluetooth||settings.lastBluetooth},{network:settings.wirelessMode!=='hotspot'});const snapshot={...settings};stop();const ticket=connectionEpoch+1;await start(snapshot);if(connectionEpoch!==ticket)return {ok:false,error:'重新连接已取消'};return {ok:true};}
+ case 'restart':{if(wiredPreparation||(startController&&pendingVideoSettings?.connectionType==='wired'))throw Error(wiredPreparingMessage);if(!authExists())throw Error('请先导入认证文件');const target=selectedDisplay(),size=videoSize(settings,displayPixels(target));validateSettings({...resolveConnectionSettings(settings),width:size.width,height:size.height,targetBluetooth:settings.targetBluetooth||settings.lastBluetooth},{network:settings.wirelessMode!=='hotspot'});const snapshot={...settings};stop();const ticket=connectionEpoch+1;await start(snapshot);if(connectionEpoch!==ticket)return {ok:false,error:'重新连接已取消'};return {ok:true};}
  case 'show-video':if(!video||video.isDestroyed())throw Error('画面窗口尚未创建');if(!videoSized||!videoDecoded)throw Error('正在准备画面窗口');restoreVideo();return {ok:true};
  case 'open-auth':{const dir=path.join(dataDir,'authentication');fs.mkdirSync(dir,{recursive:true});const error=await shell.openPath(dir);if(error)throw Error(error);return {ok:true};}
  case 'open-log':{const file=path.join(dataDir,'diagnostics.json');fs.writeFileSync(file,JSON.stringify(redactDiagnostics(diagnostics)));const error=await shell.openPath(file);if(error)throw Error(error);return {ok:true};}
@@ -355,9 +389,18 @@ ipcMain.handle('call',async(event,op,arg)=>{checkSender(event);try{switch(op){
  case 'export-diagnostics':{const destination=await dialog.showSaveDialog(main,{title:t('导出日志'),defaultPath:'WinPlay-'+app.getVersion()+'-diagnostics.json',filters:[{name:'JSON',extensions:['json']}]});if(destination.canceled)return {ok:false,error:'已取消导出'};fs.writeFileSync(destination.filePath,JSON.stringify({version:app.getVersion(),platform:process.platform,metrics:stats,authenticationImported:authExists(),messages:redactDiagnostics(diagnostics)},null,2));return {ok:true};}
  default:throw new Error('未知操作');}}catch(e){return {ok:false,error:e.message,...(e.code==='physical-pixels-unavailable'?{code:e.code}:{})}}});
 const testInputs=[];
-ipcMain.on('input',(event,msg)=>{checkSender(event);if(selfTest&&msg.command==='touch')testInputs.push(msg);const allowed=['touch','media','seek','mic','video-ack','video-recover','request-keyframe'];if(allowed.includes(msg.command))command(msg);if(msg?.command==='siri')command({command:'siri'});if(msg?.command==='knob'){const steps=Number(msg.steps);if(msg.action==='rotate'&&Number.isInteger(steps)&&steps!==0&&Math.abs(steps)<=12)command({command:'knob',action:'rotate',steps});if(msg.action==='press'&&typeof msg.down==='boolean')command({command:'knob',action:'press',down:msg.down})}if(msg.command==='decoded'){stats.decodedFps=msg.fps;stats.decodedWidth=msg.width;stats.decodedHeight=msg.height;send('metrics',stats)}if(msg.command==='video-size'&&video&&!video.isDestroyed()&&Number.isInteger(msg.width)&&Number.isInteger(msg.height)&&msg.width>=1&&msg.height>=1&&msg.width<=16384&&msg.height<=16384){video.videoAspectRatio=msg.width/msg.height;if(!videoPixelSize?.strictPixels){alignVideoContent(video)}}if(msg.command==='video-visible'&&video&&!video.isDestroyed()){if(!videoDecoded&&engine?.selectedUsb&&settings.lastUsb!==engine.selectedUsb){settings.lastUsb=engine.selectedUsb;try{save()}catch(error){log('连接诊断：偏好保存失败',error.message,true)}}videoDecoded=true;if((!selfTest||windowSelfTest)&&videoSized&&!videoHidden){video.show();video.focus()}}if(msg.command==='video-minimize'&&video&&!video.isDestroyed())minimizeVideo();if(msg.command==='video-close'&&video&&!video.isDestroyed())video.close();if(msg.command==='video-recovery')log('视频解码恢复',String(msg.reason).slice(0,200));if(msg.command==='decode-error'){log('视频解码失败',msg.reason);stop()}if(msg.command==='audio-diagnostic')log('音频运行统计',String(msg.reason).slice(0,800));if(msg.command==='audio-error')log('音频处理需要检查',String(msg.reason).slice(0,200))});
+ipcMain.on('input',(event,msg)=>{checkSender(event);if(selfTest&&msg.command==='touch')testInputs.push(msg);const allowed=['touch','media','seek','mic','video-ack','video-recover','request-keyframe'];if(allowed.includes(msg.command))command(msg);if(msg?.command==='siri')command({command:'siri'});if(msg?.command==='knob')handleKnobInput(event.sender,msg);if(msg.command==='decoded'){stats.decodedFps=msg.fps;stats.decodedWidth=msg.width;stats.decodedHeight=msg.height;send('metrics',stats)}if(msg.command==='video-size'&&video&&!video.isDestroyed()&&Number.isInteger(msg.width)&&Number.isInteger(msg.height)&&msg.width>=1&&msg.height>=1&&msg.width<=16384&&msg.height<=16384){video.videoAspectRatio=msg.width/msg.height;if(!videoPixelSize?.strictPixels){alignVideoContent(video)}}if(msg.command==='video-visible'&&video&&!video.isDestroyed()&&event.sender===video.webContents){
+ if(!videoDecoded){
+  const {width,height}=msg;
+  const dimensions=Number.isInteger(width)&&Number.isInteger(height)&&width>0&&height>0&&width<=16384&&height<=16384?{width,height}:{};
+  log('连接诊断：画面首帧已绘制',JSON.stringify(dimensions),true);
+  if(engine?.selectedUsb&&settings.lastUsb!==engine.selectedUsb){settings.lastUsb=engine.selectedUsb;try{save()}catch(error){log('连接诊断：偏好保存失败',error.message,true)}}
+ }
+ videoDecoded=true;
+ if((!selfTest||windowSelfTest)&&videoSized&&!videoHidden){video.show();video.focus()}
+}if(msg.command==='video-minimize'&&video&&!video.isDestroyed())minimizeVideo();if(msg.command==='video-close'&&video&&!video.isDestroyed())video.close();if(msg.command==='video-recovery')log('视频解码恢复',String(msg.reason).slice(0,200));if(msg.command==='decode-error'){log('视频解码失败',msg.reason);stop()}if(msg.command==='audio-diagnostic')log('音频运行统计',String(msg.reason).slice(0,800));if(msg.command==='audio-error')log('音频处理需要检查',String(msg.reason).slice(0,200))});
 app.on('before-quit',()=>{closing=true;clearTimeout(updateStartupTimer);clearInterval(updateIntervalTimer);clearInterval(usbMonitor);stop();systemMedia?.close();tray?.destroy();tray=undefined;flushDiagnostics()});
-app.whenReady().then(async()=>{fs.mkdirSync(dataDir,{recursive:true});load();await refreshDisplayCapabilities();if(windowSelfTest){runWindowSelfTest().catch(error=>{fs.mkdirSync(validationDir,{recursive:true});fs.writeFileSync(path.join(validationDir,'window-failure.txt'),error.stack);closing=true;app.exit(1)});return}if(selfTest)settings.language='zh-Hans';updates=new Updates({version:app.getVersion(),dataDir,onChange:value=>send('updates',{updates:value})});nativeTheme.themeSource=settings.theme;session.defaultSession.setPermissionRequestHandler((wc,permission,cb)=>cb(wc.id===main?.webContents.id&&permission==='media'));session.defaultSession.setPermissionCheckHandler((wc,permission)=>wc?.id===main?.webContents.id&&permission==='media');nativeTheme.on('updated',()=>send('appearance',{dark:nativeTheme.shouldUseDarkColors}));const displayChanged=()=>{++nativeMonitorEpoch;nativeMonitors=[];clearTimeout(videoSizingTimer);videoSizingTimer=setTimeout(async()=>{try{await refreshDisplayCapabilities();if(!video||video.isDestroyed())return;const target=screen.getAllDisplays().find(d=>d.id===videoDisplayId);if(!target)throw Error('显示器已断开');videoPixelSize=presentationSize(pendingVideoSettings||settings,target,displayPixels(target));video.setBounds(dipVideoBounds(target,videoPixelSize));setVideoPixels()}catch(e){log('显示器配置已变化',e.message);stop()}},200)};screen.on('display-metrics-changed',displayChanged);screen.on('display-added',displayChanged);screen.on('display-removed',()=>{if(video&&!video.isDestroyed()&&!screen.getAllDisplays().some(d=>d.id===videoDisplayId)){log('显示器已断开，请重新选择显示位置');stop()}displayChanged()});createMain();createTray();if(!selfTest){usbMonitor=setInterval(checkAutomaticUsb,3500);usbMonitor.unref()}if(!selfTest)main.webContents.once('did-finish-load',startUpdateChecks);systemMedia=new SystemMedia(path.join(app.isPackaged?path.join(resources,'native'):path.join(root,'build/native'),'WinPlay.Media.exe'),m=>{if(['media','seek'].includes(m.command))command(m)},reason=>log('系统媒体同步失败',reason,true));if(selfTest)main.webContents.once('did-finish-load',()=>runSelfTest().catch(e=>{fs.mkdirSync(validationDir,{recursive:true});fs.writeFileSync(path.join(validationDir,'electron-failure.txt'),e.stack);app.exit(1)}))});
+app.whenReady().then(async()=>{fs.mkdirSync(dataDir,{recursive:true});load();await refreshDisplayCapabilities();if(windowSelfTest){runWindowSelfTest().catch(error=>{fs.mkdirSync(validationDir,{recursive:true});fs.writeFileSync(path.join(validationDir,'window-failure.txt'),error.stack);closing=true;app.exit(1)});return}if(selfTest)settings.language='zh-Hans';updates=new Updates({version:app.getVersion(),dataDir,onChange:value=>send('updates',{updates:value})});nativeTheme.themeSource=settings.theme;session.defaultSession.setPermissionRequestHandler((wc,permission,cb)=>cb(wc.id===main?.webContents.id&&permission==='media'));session.defaultSession.setPermissionCheckHandler((wc,permission)=>wc?.id===main?.webContents.id&&permission==='media');nativeTheme.on('updated',()=>send('appearance',{dark:nativeTheme.shouldUseDarkColors}));const displayChanged=()=>{++nativeMonitorEpoch;nativeMonitors=[];clearTimeout(videoSizingTimer);videoSizingTimer=setTimeout(async()=>{try{await refreshDisplayCapabilities();if(!video||video.isDestroyed())return;const target=screen.getAllDisplays().find(d=>d.id===videoDisplayId);if(!target)throw Error('显示器已断开');videoPixelSize=presentationSize(pendingVideoSettings||settings,target,displayPixels(target));video.setBounds(dipVideoBounds(target,videoPixelSize));setVideoPixels()}catch(e){log('显示器配置已变化',e.message);stop()}},200)};screen.on('display-metrics-changed',displayChanged);screen.on('display-added',displayChanged);screen.on('display-removed',()=>{if(video&&!video.isDestroyed()&&!screen.getAllDisplays().some(d=>d.id===videoDisplayId)){log('显示器已断开，请重新选择显示位置');stop()}displayChanged()});createMain();createTray();if(!selfTest){usbMonitor=setInterval(checkAutomaticUsb,1500);usbMonitor.unref()}if(!selfTest)main.webContents.once('did-finish-load',startUpdateChecks);systemMedia=new SystemMedia(path.join(app.isPackaged?path.join(resources,'native'):path.join(root,'build/native'),'WinPlay.Media.exe'),m=>{if(['media','seek'].includes(m.command))command(m)},reason=>log('系统媒体同步失败',reason,true));if(selfTest)main.webContents.once('did-finish-load',()=>runSelfTest().catch(e=>{fs.mkdirSync(validationDir,{recursive:true});fs.writeFileSync(path.join(validationDir,'electron-failure.txt'),e.stack);app.exit(1)}))});
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function runWindowSelfTest(){
  const result={kind:'targeted Windows taskbar minimize check',electron:process.versions.electron,checks:[]};
@@ -489,6 +532,7 @@ async function runSelfTest(){main.showInactive();await delay(700);const dir=vali
  const resizedFixture=await main.webContents.executeJavaScript(`(async()=>{const canvas=document.createElement('canvas');canvas.width=960;canvas.height=540;const c=canvas.getContext('2d');const colors=['#fafafa','#c8ed71','#56d5b4','#4099dc','#925dd5','#e26782'];colors.forEach((color,i)=>{c.fillStyle=color;c.fillRect(i*canvas.width/6,0,canvas.width/6,canvas.height)});c.fillStyle='#171717';c.fillRect(80,230,790,220);c.fillStyle='#fff';c.font='bold 58px Segoe UI';c.fillText(${JSON.stringify('WinPlay'+app.getVersion())},120,320);c.font='26px Segoe UI';c.fillText('Synthetic encrypted video · 960 × 540',120,375);const frames=[];let config;const encoder=new VideoEncoder({output(chunk,meta){const b=new Uint8Array(chunk.byteLength);chunk.copyTo(b);frames.push(b);if(meta.decoderConfig?.description)config=new Uint8Array(meta.decoderConfig.description)},error(e){throw e}});encoder.configure({codec:'avc1.42001f',width:960,height:540,bitrate:2000000,framerate:30,avc:{format:'avc'},hardwareAcceleration:'prefer-software'});for(let i=0;i<5;i++){const frame=new VideoFrame(canvas,{timestamp:i*33333});encoder.encode(frame,{keyFrame:true});frame.close()}await encoder.flush();encoder.close();return {config,frames}})()`);
  engine.send({command:'reconfigure',...resizedFixture});for(let i=0;i<30&&stats.decodedWidth!==960;i++)await delay(200);check('smart scaling resolution change resumes decoded video',stats.decodedWidth===960&&stats.decodedHeight===540,JSON.stringify(stats));engine.send({command:'reconfigure',...fixture});for(let i=0;i<30&&stats.decodedWidth!==1280;i++)await delay(200);check('resolution switches back without reconnecting',stats.decodedWidth===1280&&stats.decodedHeight===720);
  const originalDialog=dialog.showMessageBox;let promptCount=0;try{dialog.showMessageBox=async(_parent,options)=>{promptCount++;check('CarPlay close asks to disconnect',options.message==='您确定要断开与iPhone的连接吗？'&&options.cancelId===1);return {response:1}};video.close();await delay(100);check('cancel close keeps video and reception',!!video&&running);dialog.showMessageBox=originalDialog}finally{dialog.showMessageBox=originalDialog}
+ await main.webContents.executeJavaScript(`winplay.call('save',{wheelAsKnob:false})`);
  video.webContents.sendInputEvent({type:'mouseDown',x:350,y:300,button:'left',clickCount:1});video.webContents.sendInputEvent({type:'mouseMove',x:420,y:330,button:'left'});video.webContents.sendInputEvent({type:'mouseUp',x:420,y:330,button:'left',clickCount:1});video.webContents.sendInputEvent({type:'mouseWheel',x:500,y:350,deltaY:90,deltaX:0,canScroll:true});await delay(300);
  check('mouse drag and wheel produce bounded HID touch coordinates',testInputs.length>=4&&testInputs.some(t=>t.down)&&testInputs.some(t=>!t.down)&&testInputs.every(t=>t.x>=0&&t.x<=1&&t.y>=0&&t.y<=1),`${testInputs.length} touch events`);
  const mediaApi=await main.webContents.executeJavaScript(`(async()=>{try{return {mediaSession:'mediaSession' in navigator,audioDecoder:typeof AudioDecoder,opusEncoder:(await AudioEncoder.isConfigSupported({codec:'opus',sampleRate:48000,numberOfChannels:1,bitrate:48000})).supported}}catch(e){return {error:e.message}}})()`);check('Windows Chromium media interfaces available',mediaApi.mediaSession&&mediaApi.audioDecoder==='function'&&mediaApi.opusEncoder,JSON.stringify(mediaApi));

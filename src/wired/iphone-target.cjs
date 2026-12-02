@@ -41,9 +41,11 @@ function usbMuxRequest(socket, command, options = {}) {
   socket.write(Buffer.concat([header,body]));
 }
 
-async function localAppleService(exchange) {
+async function localAppleService(exchange, timeoutMs=5000) {
   const socket = net.connect(27015, '127.0.0.1');
-  const timeout = setTimeout(() => socket.destroy(new Error('Apple USB service timed out.')), 5000);
+  const timeout = setTimeout(() => socket.destroy(Object.assign(new Error('Apple USB service timed out.'),{
+    code:'USB_MUX_NOT_READY'
+  })), timeoutMs);
   const stream = socket[Symbol.asyncIterator]();
   let buffered = Buffer.alloc(0);
   async function read(n) {
@@ -85,6 +87,19 @@ async function listAttached(parents) {
   });
 }
 
+async function readAttachedSnapshot(parents) {
+  let devices;
+  try {
+    devices=await localAppleService(async (socket,_read,muxReply)=>{
+      usbMuxRequest(socket,'ListDevices');
+      const reply=await muxReply();
+      return Array.isArray(reply.DeviceList)?reply.DeviceList:null;
+    },1000);
+  } catch { /* Older Apple device services may only support Listen. */ }
+  if(!devices)return listAttached(parents);
+  return devices;
+}
+
 async function readProductType(deviceId) {
   return localAppleService(async (socket, read, muxReply) => {
     // The local mux Connect message carries the port in network byte order.
@@ -100,37 +115,61 @@ async function readProductType(deviceId) {
   });
 }
 
-async function listUsbIphones({ parents = listAppleParents, attached = listAttached, productType = readProductType } = {}) {
-  const candidates = (await parents()).filter(p => parentPattern.test(p.parentInstance) && family(p.product) !== 'other');
+async function listUsbIphones({parents=listAppleParents,waitForDevices=true,includePending=false,targetKey,
+  attached=waitForDevices?listAttached:readAttachedSnapshot,productType=readProductType}={}) {
+  let candidates = (await parents()).filter(p => parentPattern.test(p.parentInstance) && family(p.product) !== 'other');
+  if(targetKey){
+    candidates=candidates.filter(parent=>deviceKey(identifier(parentPattern.exec(parent.parentInstance)[2]))===targetKey);
+    if(!candidates.length)throw Object.assign(Error('Selected USB iPhone is absent.'),{code:'USB_IPHONE_NOT_FOUND'});
+  }
   if (!candidates.length) throw new Error('No USB iPhone found.');
   const keys = candidates.map(p => identifier(parentPattern.exec(p.parentInstance)[2]));
   if (keys.some(key => !key) || new Set(keys).size !== keys.length) throw new Error('Ambiguous USB parent identity. ' + explicit);
   let devices;
   try { devices = await attached(candidates); }
-  catch { throw new Error('Windows and Apple USB device records could not be matched. ' + explicit); }
+  catch (error) {
+    if(includePending)devices=[];
+    else if(error?.code==='USB_MUX_NOT_READY')throw error;
+    else throw new Error('Windows and Apple USB device records could not be matched. ' + explicit);
+  }
   const phones = [];
   for (const [index, parent] of candidates.entries()) {
     const [_, pid] = parentPattern.exec(parent.parentInstance);
+    const bus=family(parent.product);
+    const key=deviceKey(keys[index]);
+    const suffix=keys[index].slice(-5);
     const linked = devices.filter(m => m.Properties?.ConnectionType === 'USB' &&
       identifier(m.Properties.SerialNumber) === keys[index] && Number.isSafeInteger(m.DeviceID) && m.DeviceID > 0 &&
       (m.Properties.ProductID == null || Number(m.Properties.ProductID) === parseInt(pid,16)));
-    if (linked.length !== 1) throw new Error('Ambiguous USB device association. ' + explicit);
-    const device = linked[0], bus = family(parent.product);
+    if(linked.length!==1) {
+      if(includePending&&bus==='iphone'){
+        phones.push({parentInstance:parent.parentInstance,key,name:parent.product,suffix,DeviceID:null});
+        continue;
+      }
+      if(includePending)continue;
+      if(!waitForDevices&&linked.length===0)throw Object.assign(Error('Apple USB service has not listed the detected device.'),{code:'USB_MUX_NOT_READY'});
+      throw new Error('Ambiguous USB device association. ' + explicit);
+    }
+    const device = linked[0];
     let model = family(device.Properties.ProductType);
     if (!bus && !model) {
       try { model = family(await productType(device.DeviceID)); } catch { /* Ask for an explicit selection below. */ }
     }
-    if ((!bus && !model) || (bus && model && bus !== model)) throw new Error('Cannot confirm the connected Apple device family. ' + explicit);
+    if ((!bus && !model) || (bus && model && bus !== model)) {
+      if(includePending)continue;
+      throw new Error('Cannot confirm the connected Apple device family. ' + explicit);
+    }
     if ((bus || model) === 'iphone') {
       const name=String(device.Properties.DeviceName||parent.product||'iPhone').replace(/[\x00-\x1f]/g,'').trim().slice(0,80)||'iPhone';
-      const key=createHash('sha256').update(keys[index]).digest('hex');
-      phones.push({parentInstance:parent.parentInstance,DeviceID:device.DeviceID,key,name,suffix:keys[index].slice(-5),
+      phones.push({parentInstance:parent.parentInstance,DeviceID:device.DeviceID,key,name,suffix,
         Properties:{ConnectionType:'USB',SerialNumber:device.Properties.SerialNumber}});
     }
   }
   if (!phones.length) throw new Error('No USB iPhone found.');
   return phones;
 }
+
+function deviceKey(serial){return createHash('sha256').update(serial).digest('hex')}
 
 function chooseUsbIphone(phones,targetKey,lastKey) {
   const match=phones.find(phone=>phone.key===(targetKey||lastKey));
@@ -140,6 +179,6 @@ function chooseUsbIphone(phones,targetKey,lastKey) {
   return phones[0];
 }
 async function selectUsbIphone(options={}) {
-  return chooseUsbIphone(await listUsbIphones(options),options.targetKey,options.lastKey);
+  return chooseUsbIphone(await listUsbIphones({...options,includePending:false}),options.targetKey,options.lastKey);
 }
 module.exports = { selectUsbIphone, listUsbIphones, chooseUsbIphone, parentPattern, listAppleParents };

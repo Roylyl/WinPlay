@@ -8,22 +8,22 @@ const { fields } = require('../build/engine/iap');
 const device = { serial: 'TEST', ssid: '', btMac: '' };
 const readIds = bytes => Array.from({length: bytes.length / 2}, (_, i) => bytes.readUInt16BE(i * 2));
 
-test('wired identification uses the active USBMUX interface and advertises the USB host capabilities', () => {
-  for (const mux of [0, 1, 7]) {
-    const message = wiredIdentity(device, mux);
+test('wired identification uses the active CarPlay NCM interface and advertises USB host capabilities', () => {
+  for (const control of [2, 3, 7]) {
+    const message = wiredIdentity(device, control);
     const params = fields(message.subarray(6));
     assert.equal(message.readUInt16BE(4), 0x1d01);
     assert.equal(params.get(1).toString(), 'WinPlay\0');
     assert.equal(params.has(17) || params.has(24), false);
     const host = fields(params.get(16));
-    assert.equal(host.get(3).readUInt8(), mux);
+    assert.equal(host.get(3).readUInt8(), control);
     assert.equal(host.has(4), true);
     const sent = readIds(params.get(6)), received = readIds(params.get(7));
     assert(sent.includes(0xae03) && sent.includes(0x4301));
     assert(received.includes(0x4300));
     assert(!sent.includes(0x5703) && !received.includes(0x5702));
   }
-  assert.throws(() => wiredIdentity(device, undefined), /USBMUX/);
+  assert.throws(() => wiredIdentity(device, undefined), /CarPlay NCM/);
 });
 
 test('USB start advertises the listener and the receiver public key separately from its pairing identifier', () => {

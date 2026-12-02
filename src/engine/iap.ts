@@ -15,12 +15,12 @@ export function packet(control:number,seq:number,ack:number,session:number,data?
 type Pending={seq:number;session:number;data:Buffer;time:number;retries:number}
 export class IapLink extends EventEmitter {
  private buffer=Buffer.alloc(0);private csmbuf=Buffer.alloc(0);private seq=99;private ack=0;private state='detect'
- private pending:Pending[]=[];private queue:{session:number;data:Buffer}[]=[];private outOfOrder=new Map<number,{session:number;data:Buffer}>()
- private timer:NodeJS.Timeout;private writer:(b:Buffer)=>void;private lastNegotiate=0;private began=Date.now()
+ private pending:Pending[]=[];private queue:{session:number;data:Buffer;onWritten?:()=>void}[]=[];private outOfOrder=new Map<number,{session:number;data:Buffer}>()
+ private timer:NodeJS.Timeout;private writer:(b:Buffer,onWritten?:()=>void)=>void;private lastNegotiate=0;private began=Date.now()
  private maxOutgoing=30;private maxLen=65535;private timeout=4000;private maxRetries=4
- constructor(private stream:Duplex,private options={initiate:false,zeroAck:false}){super();this.writer=b=>stream.write(b);stream.on('data',b=>this.feed(b));stream.on('error',()=>this.fail('iAP2传输错误'));stream.on('end',()=>this.transportClosed());stream.on('close',()=>this.transportClosed());this.writer(marker);this.timer=setInterval(()=>this.tick(),100);if(options.initiate){this.state='negotiate';this.sync()}}
+ constructor(private stream:Duplex,private options={initiate:false,zeroAck:false}){super();this.writer=(b,onWritten)=>onWritten?stream.write(b,error=>{if(!error)onWritten()}):stream.write(b);stream.on('data',b=>this.feed(b));stream.on('error',()=>this.fail('iAP2传输错误'));stream.on('end',()=>this.transportClosed());stream.on('close',()=>this.transportClosed());this.writer(marker);this.timer=setInterval(()=>this.tick(),100);if(options.initiate){this.state='negotiate';this.sync()}}
  private transportClosed(){if(this.state==='dead')return;this.close();this.emit('transport-closed')}
- setWriter(writer:(b:Buffer)=>void){this.writer=writer}
+ setWriter(writer:(b:Buffer)=>void){this.writer=(b,onWritten)=>{writer(b);onWritten?.()}}
  private sync(){const payload=Buffer.from(this.options.zeroAck?[1,4,255,255,0,0,0,0,0,0,10,0,2,11,2,1,12,1,2]:[1,4,255,255,15,160,1,244,4,3,10,0,2,11,2,1,12,1,2]);this.writer(packet(128,this.seq,this.ack,0,payload));this.lastNegotiate=Date.now()}
  private fail(reason:string){if(this.state==='dead')return;this.close();this.emit('failed',reason)}
  private tick(){const now=Date.now();if(this.state==='detect'){if(now-this.began>15000)return this.fail('iAP2检测超时');if(now-this.lastNegotiate>1000){this.writer(marker);this.lastNegotiate=now}}else if(this.state==='negotiate'){if(now-this.began>20000)return this.fail('iAP2链路协商超时');if(now-this.lastNegotiate>500)this.sync()}else if(this.state==='normal'){for(const p of this.pending){if(now-p.time>=this.timeout){if(++p.retries>this.maxRetries)return this.fail('iAP2确认超时');p.time=now;this.writer(packet(64,p.seq,this.ack,p.session,p.data))}}}}
@@ -37,8 +37,22 @@ export class IapLink extends EventEmitter {
   }
  }
  private deliver(sid:number,data:Buffer){if(sid===12){this.emit('file',data);return}if(sid!==10)return;this.csmbuf=Buffer.concat([this.csmbuf,data]);while(this.csmbuf.length>=6){if(this.csmbuf.readUInt16BE(0)!==0x4040)return this.fail('iAP2控制消息标记无效');const len=this.csmbuf.readUInt16BE(2);if(len<6)return this.fail('iAP2控制消息长度无效');if(this.csmbuf.length<len)return;const b=this.csmbuf.subarray(0,len);this.csmbuf=this.csmbuf.subarray(len);this.emit('csm',b.readUInt16BE(4),fields(b.subarray(6)))}}
- send(data:Buffer,session=10){if(this.state==='dead')throw new Error('iAP2链路已关闭');const size=this.maxLen-10;for(let i=0;i<data.length;i+=size)this.queue.push({session,data:data.subarray(i,i+size)});if(this.queue.length>256)return this.fail('iAP2发送缓冲超限');this.flush()}
- private flush(){if(this.state!=='normal')return;while(this.queue.length&&this.pending.length<this.maxOutgoing){const q=this.queue.shift()!;this.seq=(this.seq+1)&255;const p={...q,seq:this.seq,time:Date.now(),retries:0};if(this.timeout>0)this.pending.push(p);this.writer(packet(64,this.seq,this.ack,q.session,q.data))}}
+ send(data:Buffer,session=10,onWritten?:()=>void){
+  if(this.state==='dead')throw new Error('iAP2链路已关闭');
+  const size=this.maxLen-10;
+  for(let i=0;i<data.length;i+=size)this.queue.push({session,data:data.subarray(i,i+size),onWritten:i+size>=data.length?onWritten:undefined});
+  if(this.queue.length>256)return this.fail('iAP2发送缓冲超限');
+  this.flush();
+ }
+ private flush(){
+  if(this.state!=='normal')return;
+  while(this.queue.length&&this.pending.length<this.maxOutgoing){
+   const {session,data,onWritten}=this.queue.shift()!;
+   this.seq=(this.seq+1)&255;
+   if(this.timeout>0)this.pending.push({session,data,seq:this.seq,time:Date.now(),retries:0});
+   this.writer(packet(64,this.seq,this.ack,session,data),onWritten);
+  }
+ }
  close(){this.state='dead';clearInterval(this.timer);this.pending=[];this.queue=[];this.stream.destroy()}
 }
 export type Handoff={ssid:string;password:string;channel:number;btMac:string;apMac:string;host:string;port:number;pk:string;serial:string}
@@ -50,7 +64,7 @@ const text=(b?:Buffer)=>b?.toString('utf8').replace(/\0.*$/s,'')||''
 export function identification(cfg:Handoff){
  const sent=[0xaa01,0xaa03,0x5000,0x5002,0x5003,0x5200,0x5203,0xae00,0xae02,0x4157,0x4159,0x4154,0x4156,0x4301,0x5703]
  const received=[0xaa00,0xaa02,0xaa04,0xaa05,0xea00,0xea01,0x5001,0x5201,0x5202,0xae01,0x4158,0x4155,0x4300,0x4e0d,0x4e0e,0x5702]
- const p=[...['WinPlay','WinPlay','Roylyl',cfg.serial,'1.3.0','1.0'].map((s,i)=>param(i,str(s))),param(6,Buffer.concat(sent.map(u16))),param(7,Buffer.concat(received.map(u16))),param(8,Buffer.from([0])),param(9,u16(20)),param(10,Buffer.concat([param(0,Buffer.from([1])),param(1,str('io.github.roylyl.winplay')),param(2,Buffer.from([0]))])),param(12,str('en')),param(13,str('en'))]
+ const p=[...['WinPlay','WinPlay','Roylyl',cfg.serial,'1.3.1','1.0'].map((s,i)=>param(i,str(s))),param(6,Buffer.concat(sent.map(u16))),param(7,Buffer.concat(received.map(u16))),param(8,Buffer.from([0])),param(9,u16(20)),param(10,Buffer.concat([param(0,Buffer.from([1])),param(1,str('io.github.roylyl.winplay')),param(2,Buffer.from([0]))])),param(12,str('en')),param(13,str('en'))]
  p.push(param(17,Buffer.concat([param(0,u16(0)),param(1,str('blue')),param(2),param(3,Buffer.from(cfg.btMac.replaceAll(':',''),'hex')),param(4,str('blue')),param(5)])),param(24,Buffer.concat([param(0,u16(1)),param(1,str(cfg.ssid)),param(2),param(3,u16(1)),param(4),param(5)])))
  return csm(0x1d01,p)
 }
@@ -77,14 +91,14 @@ export class Accessory extends EventEmitter {
   if(id===0xaa04){this.emit('failed','iPhone拒绝MFi认证材料');return}
   if(id===0xaa05&&this.stage==='authenticate'){this.authenticated=true;this.stage='ready';clearTimeout(this.deadline);this.emit('status','MFi认证已通过，等待CarPlay请求');
    this.send(0x5000,[param(0,Buffer.concat([0,1,4,6,12,26].map(n=>param(n)))),param(1,Buffer.concat([0,1,7,12,13,16].map(n=>param(n))))]);
-   this.send(0x5200);this.send(0xae00,[param(3),param(4),param(5)]);this.send(0x4157,[param(0),param(3),param(4)]);this.send(0x4154,[param(0),param(1),param(2),param(3),param(4),param(10)]);return}
+   this.send(0x5200);this.send(0xae00,[param(3),param(4),param(5)]);this.send(0x4157,[param(0),param(3),param(4)]);this.send(0x4154,[param(0),param(1),param(2),param(3),param(4),param(10)]);this.emit('subscribed');return}
   if(!this.authenticated)return
   if(id===0x5702)this.wifi()
   if(id===0x4e0e){this.transportNotified=true;this.wifi()}
   if(id===0x4300){this.available=wirelessCarPlayAvailable(p);this.emit('availability',this.available);if(this.available)await this.startCarPlay()}
   if(id===0x5001)this.emit('now-playing',p)
  }
- seek(ms:number){this.send(0x5003,[param(0,u32(ms))])}
+ seek(ms:number){if(!this.closed)this.send(0x5003,[param(0,u32(ms))])}
  close(){if(this.closed)return;this.closed=true;clearTimeout(this.deadline);this.link.close();this.emit('closed')}
 }
 export {text as iapText}

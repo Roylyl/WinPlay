@@ -5,10 +5,10 @@
 <p align="center">在Windows上使用iPhone的CarPlay，支持USB直连、无线连接、独立画面窗口与鼠标/触控板操作。</p>
 
 <p align="center">
-  <a href="package.json"><img src="https://img.shields.io/badge/source-1.3.0-2563eb?style=flat-square" alt="源码版本1.3.0"></a>
+  <a href="package.json"><img src="https://img.shields.io/badge/source-1.3.1-2563eb?style=flat-square" alt="源码版本1.3.1"></a>
   <a href="https://github.com/Roylyl/WinPlay/releases/latest"><img src="https://img.shields.io/github/v/release/Roylyl/WinPlay?style=flat-square&amp;label=release&amp;color=2563eb" alt="GitHub最新正式发行版"></a>
   <a href="#使用条件"><img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-555555?style=flat-square" alt="Windows10/11x64"></a>
-  <a href="#有线连接"><img src="https://img.shields.io/badge/CarPlay-USB-2563eb?style=flat-square" alt="有线CarPlay"></a>
+  <a href="#有线连接"><img src="https://img.shields.io/badge/CarPlay-USB%20NCM-2563eb?style=flat-square" alt="有线CarPlay通过专用USB NCM连接"></a>
   <a href="#无线连接"><img src="https://img.shields.io/badge/CarPlay-wireless-2563eb?style=flat-square" alt="无线CarPlay"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-2563eb?style=flat-square" alt="GPL-3.0-or-later许可证"></a>
   <a href="https://github.com/Roylyl/WinPlay/releases"><img src="https://img.shields.io/badge/download-x64%20EXE-2563eb?style=flat-square" alt="Windows安装包发行页"></a>
@@ -25,7 +25,7 @@
   <a href="https://github.com/Roylyl/WinPlay/commits"><img src="https://img.shields.io/github/last-commit/Roylyl/WinPlay?style=flat-square&amp;label=last%20commit&amp;color=555555" alt="最近提交时间"></a>
 </p>
 
-<p align="center"><a href="#快速入门">快速入门</a> · <a href="#主要功能">主要功能</a> · <a href="#显示与窗口">显示与窗口</a> · <a href="#音频与媒体控件">音频与媒体</a> · <a href="#其他平台">其他平台</a> · <a href="#从源码构建">源码构建</a> · <a href="docs/RELEASE-1.3.0.md">1.3.0版本说明</a> · <a href="#捐赠">捐赠</a></p>
+<p align="center"><a href="#快速入门">快速入门</a> · <a href="#主要功能">主要功能</a> · <a href="#模拟">模拟</a> · <a href="#显示与窗口">显示与窗口</a> · <a href="#音频与媒体控件">音频与媒体</a> · <a href="#其他平台">其他平台</a> · <a href="#从源码构建">源码构建</a> · <a href="docs/RELEASE-1.3.1.md">1.3.1版本说明</a> · <a href="#捐赠">捐赠</a></p>
 
 <p align="center">其他平台：<a href="https://github.com/Roylyl/MacPlay">macOS</a> · <a href="https://github.com/Roylyl/LinuxPlay">Linux</a> · <a href="https://github.com/Roylyl/AndroidPlay">Android</a></p>
 
@@ -45,9 +45,9 @@ WinPlay接续[MacPlay](https://github.com/Roylyl/MacPlay)，让Windows电脑接�
 
 ### 安装
 
-1. 从[GitHub发行页](https://github.com/Roylyl/WinPlay/releases/latest)下载安装包。1.3.0的文件名为`WinPlay-1.3.0-Setup-x64.exe`，单个EXE内置运行组件，可离线安装。
+1. 在[GitHub发行页](https://github.com/Roylyl/WinPlay/releases/latest)选择对应版本的x64安装包。1.3.1源码构建生成`WinPlay-1.3.1-Setup-x64.exe`，单个EXE内置运行组件，可离线安装。
 2. 打开WinPlay，在“关于→认证文件”确认材料已就绪。需要导入时，一次选中匹配且有权使用的`identity.pk8`与`certificate.p7b`。
-3. 在“连接”页选择有线或无线，按对应步骤启动接收。解码出首帧后，CarPlay会在独立窗口中显示。
+3. 在“连接”页选择有线或无线，按对应步骤启动接收。首帧到达后，接收状态和侧栏都会显示“CarPlay已连接”。画面解码后会在独立窗口中显示。
 
 升级前退出旧版，再运行新版安装包。升级保留设置、认证文件与配对数据。
 
@@ -55,7 +55,9 @@ WinPlay接续[MacPlay](https://github.com/Roylyl/MacPlay)，让Windows电脑接�
 
 1. 选择“有线CarPlay”，用USB数据线连接iPhone，解锁并在首次连接时确认信任。
 2. 在“USB设备”下拉列表中保留“自动（上次连接的iPhone）”，或按设备名称和标识末尾5位手动选择。自动模式优先使用已连接且上次成功显示过画面的iPhone；只接入一台时可直接选用。同时接入多台且没有匹配记录时，请手动选择。
-3. “USB接入时自动启动CarPlay”默认开启，也可点击“启动接收”。Windows需要准备USB网卡时会提示管理员确认。有线模式通过USB传输音视频，无需蓝牙配对或Wi-Fi配置。
+3. “USB接入时自动启动CarPlay”默认开启，也可点击“启动接收”。Windows需要准备USB网卡时会提示管理员确认。
+
+WinPlay使用专用USB NCM网卡传输画面、音频和控制数据，电脑继续使用原有网络上网。有线连接无需配对蓝牙或填写Wi-Fi参数。
 
 ### 无线连接
 
@@ -70,8 +72,9 @@ WinPlay接续[MacPlay](https://github.com/Roylyl/MacPlay)，让Windows电脑接�
 
 | 功能 | 说明 |
 | --- | --- |
-| 有线与无线 | USB直连、Windows移动热点和现有局域网；两种无线模式分别保存配置 |
+| 有线与无线 | 专用USB NCM直连、Windows移动热点和现有局域网。两种无线模式分别保存配置 |
 | 画面与输入 | 独立CarPlay窗口，支持鼠标点击、拖动及触控板、滚轮的上下左右滚动 |
+| 模拟 | 用语音键唤起Siri，拖动或按压旋钮，也可在CarPlay画面用滚轮、中键和右键操作 |
 | 显示 | 可选显示器、分辨率、最高帧率，普通窗口可等比例缩放 |
 | 音频与媒体 | 分别调节媒体与通话音量，选择音频设备，并在Windows系统媒体控件同步播放信息 |
 | 无线自动重连 | 已连接的会话意外断开后可自动回连，默认关闭 |
@@ -79,14 +82,32 @@ WinPlay接续[MacPlay](https://github.com/Roylyl/MacPlay)，让Windows电脑接�
 
 ### 界面与语言
 
-主窗口按连接、显示、音频、关于和捐赠组织设置。“连接→应用”可调整语言、外观和关闭主窗口时的行为。WinPlay的外观设置仅应用在主界面，CarPlay画面外观由iPhone控制。
+主窗口侧栏提供连接、显示、音频、模拟、关于和捐赠。“连接→应用”可调整语言、外观和关闭主窗口时的行为。WinPlay的外观设置仅应用在主界面，CarPlay画面外观由iPhone控制。
+
+## 模拟
+
+连接CarPlay后，在主窗口侧栏打开“模拟”。点击“触发Siri”可发送语音按键。沿圆周拖动旋钮可连续转动，圈数不限。也可在旋钮获得焦点时按方向键，或使用旁边的单步按钮和“旋钮按压”。
+
+“鼠标滚轮代替旋钮”默认开启，只切换CarPlay画面的滚轮行为，设置即时生效。鼠标位于已获得焦点的CarPlay画面内时，可用以下方式操作。
+
+| 操作 | CarPlay行为 |
+| --- | --- |
+| 开关开启时滚动滚轮 | 下滚或右滚为顺时针，上滚或左滚为逆时针。支持带左右倾斜的滚轮 |
+| 开关关闭时滚动滚轮 | 恢复滚轮模拟触摸滑动 |
+| 按下或松开鼠标中键 | 按下或释放旋钮选择键，开关开启和关闭时均可使用 |
+
+开启滚轮代替旋钮后，可分别通过“上下方向反转”和“左右方向反转”更改对应方向。两个反转选项默认关闭。
+
+“鼠标右键返回”默认开启。CarPlay窗口获得焦点时，在画面任意位置右键点击即可发送返回键。左键仍用于点击和拖动。
+
+WinPlay主窗口的滚轮用于页面滚动。沿圆周拖动屏幕上的旋钮，或在CarPlay画面用滚轮转动旋钮时，旋钮外圈会亮起，停手后自动熄灭。
 
 ## 显示与窗口
 
 - 首次启动默认请求1280×720、最高60fps。可选屏幕原生像素、1280×720、1920×1080、2560×1440或自定义。修改设置时，“请求像素”立即更新，应用后重新协商。
 - 普通窗口按屏幕可用空间居中适配。拖动标题栏只移动窗口，拖动边框时连续等比例缩放，视频保持原始比例。窗口大小和向iPhone请求的分辨率可分别调整。
 - “严格按屏幕物理像素显示”默认关闭。成功读取所选显示器的真实像素尺寸后才可开启，开启后画面固定为请求的物理像素尺寸。选择“屏幕原生像素”时以全屏窗口显示。读取失败时仍可使用普通窗口。
-- 最高帧率可选30/60/90/120fps，实际帧率取决于iPhone和画面内容。高帧率启动失败时按120→90→60fps尝试，可在“显示→流畅度”查看接收和解码统计。
+- 最高帧率可选30/60/90/120fps，实际帧率取决于iPhone和画面内容。高帧率启动失败时按120→90→60fps尝试。有线模式在CarPlay会话建立后开始判断是否需要回退。可在“显示→流畅度”查看接收和解码统计。
 - 两个窗口点击“－”均最小化到任务栏，CarPlay窗口也可按Esc最小化。关闭CarPlay窗口会询问是否断开；关闭主窗口可选择退出或留在托盘。
 - “无线连接被动断开时自动重连”开启后，依次等待5、10、20、30、60秒回连，此后每60秒尝试。主动停止、确认断开或退出会取消重试。
 
@@ -98,8 +119,8 @@ Windows系统媒体控件可显示iPhone上报的歌名、歌手、专辑、封�
 
 ## 更新、诊断与本机数据
 
-- “关于→软件更新”默认在每次启动后检查，运行期间每两小时后台检查一次。更新按正式发行的数字版本号比较，支持`V1.3.0`一类标签，也可手动检查。
-- “关于→日志”可打开或导出诊断。遇到问题时，请注明WinPlay版本、连接方式、出现时间和复现步骤；声音问题可补充实际使用的输出设备。提交前请检查附件内容。 [反馈问题](https://github.com/Roylyl/WinPlay/issues)
+- “关于→软件更新”默认在每次启动后检查，运行期间每两小时后台检查一次。更新按正式发行的数字版本号比较，支持`V1.3.1`一类标签，也可手动检查。
+- “关于→日志”可查看或导出诊断。日志记录连接阶段和耗时，包括有线USB配置、网卡准备、首帧到达和绘制、音视频统计及会话结束原因。反馈时请注明WinPlay版本、连接方式、出现时间和复现步骤。遇到声音问题，可补充使用的输出设备。 [反馈问题](https://github.com/Roylyl/WinPlay/issues)
 - 设置、认证材料和配对数据位于`%APPDATA%\WinPlay\data`，敏感数据由WindowsDPAPI保护。卸载默认保留数据。认证文件与程序源码适用各自的授权条件。 [认证与分发声明](NOTICE)
 
 | 常见问题 | 处理方法 |
@@ -131,7 +152,7 @@ npm start
 
 打包时执行`npm run dist`。如需随安装包提供配套认证材料，将有权使用的文件放入`resources/authentication`。安装包生成在`dist`，项目的[导出脚本](scripts/export-installer.ps1)会将其复制到桌面，再卸载本机已有的WinPlay并保留用户数据。
 
-只修改README或发行说明时，可以直接发布文档。源码目录按实现分为`src/engine`、`src/wired`、`src/ui`及`native`。 [1.3.0版本说明](docs/RELEASE-1.3.0.md)
+只修改README或发行说明时，可以直接发布文档。源码目录按实现分为`src/engine`、`src/wired`、`src/ui`及`native`。 [1.3.1版本说明](docs/RELEASE-1.3.1.md)
 
 ## 来源与许可
 

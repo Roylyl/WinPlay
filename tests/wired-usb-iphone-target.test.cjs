@@ -13,6 +13,48 @@ const note = (serial, id, type = 'USB') => ({ MessageType: 'Attached', DeviceID:
   Properties: { SerialNumber: serial, ConnectionType: type, ProductID: 0x1234 } });
 const phone = parent('1234-ABCD', 'iPhone'), tablet = parent('AABB', 'iPad');
 
+function response(message, mux = true) {
+  const body=Buffer.from(plist.build(message)), header=Buffer.alloc(mux?16:4);
+  if(mux) [body.length+16,1,8,1].forEach((v,i)=>header.writeUInt32LE(v,i*4));
+  else header.writeUInt32BE(body.length);
+  return Buffer.concat([header,body]);
+}
+
+test('empty Apple USBMUX snapshot keeps a physical iPhone pending without selecting it for a session', async t => {
+  let devices = [];
+  t.mock.method(net,'connect',(port,address)=>{
+    assert.deepEqual([port,address],[27015,'127.0.0.1']);
+    return new Duplex({read(){},write(data,_encoding,cb){
+      const request=plist.parse(data.subarray(16).toString());
+      assert.equal(request.MessageType,'ListDevices');
+      this.push(response({DeviceList:devices}));
+      cb();
+    }});
+  });
+  const ambiguous = parent('BBCD-1234','Apple Mobile Device');
+  const options={parents:()=>[phone,tablet,ambiguous],waitForDevices:false,includePending:true};
+  const pending=await listUsbIphones(options);
+  assert.equal(pending.length,1);
+  assert.equal(pending[0].parentInstance,phone.parentInstance);
+  assert.equal(pending[0].DeviceID,null);
+  await assert.rejects(selectUsbIphone({...options,targetKey:pending[0].key}),{code:'USB_MUX_NOT_READY'});
+  devices=[note('1234abcd',9)];
+  const ready=await selectUsbIphone({...options,targetKey:pending[0].key});
+  assert.equal(ready.key,pending[0].key);
+  assert.equal(ready.DeviceID,9);
+});
+
+test('explicit USB selection waits only for the matching PnP parent to appear in Apple USBMUX', async () => {
+  const second=parent('ABCD-4321','iPhone');
+  const [target]=await listUsbIphones({parents:()=>[second],attached:()=>[],includePending:true});
+  const selected=await selectUsbIphone({targetKey:target.key,parents:()=>[phone,second],
+    attached:parents=>{
+      assert.deepEqual(parents,[second]);
+      return [note('abcd4321',2)];
+    }});
+  assert.equal(selected.DeviceID,2);
+});
+
 test('USB dropdown lists both iPhones and explicit selection takes priority over the last successful phone', async () => {
   const phones=await listUsbIphones({parents:()=>[phone,parent('ABCD-4321','iPhone')],
     attached:()=>[note('1234abcd',1),note('abcd4321',2)]});
@@ -49,12 +91,6 @@ test('multiple, unknown, uncorrelated and network-only devices require explicit 
 
 test('unlabelled Apple USB product is identified via a single unpaired ProductType lookup over the matching USBMUX connection', async t => {
   const messages = [];
-  function response(message, mux = true) {
-    const body=Buffer.from(plist.build(message)), header=Buffer.alloc(mux?16:4);
-    if(mux) [body.length+16,1,8,1].forEach((v,i)=>header.writeUInt32LE(v,i*4));
-    else header.writeUInt32BE(body.length);
-    return Buffer.concat([header,body]);
-  }
   t.mock.method(net,'connect',(port,address)=>{
     assert.deepEqual([port,address],[27015,'127.0.0.1']);
     return new Duplex({read(){}, write(data,_encoding,cb){

@@ -2,11 +2,20 @@
 
 const { nativePath } = require('./native-path.cjs');
 const { spawnSync, execFile } = require('node:child_process');
+const { existsSync } = require('node:fs');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const { setTimeout: wait } = require('node:timers/promises');
 const { inspectParent } = require('./inspect.cjs');
 const { selectUsbIphone, parentPattern } = require('./iphone-target.cjs');
+const { checkAppleTrust } = require('./apple-service.cjs');
+
+function hasPendingNcmRecovery(){
+  return !!process.env.LOCALAPPDATA&&existsSync(path.join(process.env.LOCALAPPDATA,'WinPlay','WiredUsb','prepare-journal.dpapi'));
+}
+function assertCanChangeUsb() {
+  if(hasPendingNcmRecovery())throw Object.assign(Error('A previous USB preparation needs recovery.'),{code:'USB_NCM_RECOVERY_REQUIRED'});
+}
 
 function invokeModeReader(parent, mux, configurationCount, requestMode) {
   const exe = nativePath('AppleUsbMode.exe');
@@ -48,15 +57,28 @@ async function findAdapter(parentInstance, controlInterface, signal) {
   return JSON.parse(stdout);
 }
 
-async function prepareWindowsNcm(parent, report) {
+function planWindowsNcm(report) {
   const ordinary = report.configurations.find(config =>
     config.usbMuxInterface !== undefined && !config.ncmControl && !config.appleEthernet);
-  const preferred = report.selected;
-  if(!ordinary || !preferred)throw Object.assign(Error('No verified CarPlay configuration'),{code:'USB_NCM_NOT_READY'});
-  const request=Buffer.from(JSON.stringify({
-    parent,ordinaryIndex:ordinary.configurationIndex,ordinaryValue:ordinary.value,ordinaryMux:ordinary.usbMuxInterface,
-    preferredIndex:preferred.configurationIndex,preferredValue:preferred.value
-  })).toString('base64');
+  let preferred = report.selected;
+  // On Apple's known four-configuration layout, the mode switch exposes
+  // configuration 5 for dedicated NCM.
+  const legacy=report.configurations[3];
+  const earlySetup=!preferred&&report.configurations.length===4&&
+    report.configurations.every((config,index)=>config.value===index+1&&!config.mediaEndpoints)&&
+    ordinary?.configurationIndex===2&&legacy.appleEthernet&&Number.isInteger(legacy.usbMuxInterface)&&
+    [ordinary.value,legacy.value].includes(report.activeValue)&&Number.isInteger(report.activeUsbMuxInterface);
+  if(earlySetup)preferred={configurationIndex:4,value:5};
+  if(!ordinary || !preferred || preferred.appleEthernet)throw Object.assign(Error('No verified CarPlay configuration'),{code:'USB_NCM_NOT_READY'});
+  return {
+    ordinaryIndex:ordinary.configurationIndex,ordinaryValue:ordinary.value,ordinaryMux:ordinary.usbMuxInterface,
+    preferredIndex:preferred.configurationIndex,preferredValue:preferred.value,
+    earlySetup,activeValue:report.activeValue,activeMux:report.activeUsbMuxInterface
+  };
+}
+
+async function prepareWindowsNcm(parent, report) {
+  const request=Buffer.from(JSON.stringify({parent,...planWindowsNcm(report)})).toString('base64');
   const unpacked=__dirname.replace(/([\\/])app\.asar(?=[\\/])/i,'$1app.asar.unpacked');
   const script=path.join(unpacked,'prepare-ncm.ps1').replaceAll("'","''");
   const command=`$argsList=@('-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-File',([char]34+'${script}'+[char]34),'-Request','${request}'); try{$p=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe') -ArgumentList $argsList -Verb RunAs -WindowStyle Hidden -Wait -PassThru;exit $p.ExitCode}catch{exit 2}`;
@@ -65,17 +87,28 @@ async function prepareWindowsNcm(parent, report) {
       windowsHide:true,timeout:65000
     });
   }catch(error){
+    const exitCode=typeof error.code==='number'?error.code:undefined;
+    const phases={1:'preparation',2:'elevation',10:'descriptors',11:'return-to-ordinary',12:'carplay-enumeration',13:'read-descriptors',14:'driver-ownership',15:'restore'};
     throw Object.assign(Error('Windows NCM preparation did not complete'),{
-      code:error.code===2?'USB_NCM_APPROVAL_REQUIRED':'USB_NCM_NOT_READY'
+      code:hasPendingNcmRecovery()?'USB_NCM_RECOVERY_REQUIRED':exitCode===2?'USB_NCM_APPROVAL_REQUIRED':'USB_NCM_NOT_READY',
+      diagnostic:{phase:error.killed?'preparation-timeout':phases[exitCode]||'launch',exitCode}
     });
   }
 }
 
 async function prepareWiredConnection({signal,target:confirmedTarget,targetKey,lastKey,log=()=>{}} = {}) {
   const started=Date.now();
-  const stage=(name)=>log(name,{elapsedMs:Date.now()-started});
-  let target = confirmedTarget || await selectUsbIphone({targetKey,lastKey});
-  stage('已确认USB设备');
+  const stage=(name,detail={})=>log(name,{elapsedMs:Date.now()-started,...detail});
+  const recoveryPending=hasPendingNcmRecovery();
+  let target=confirmedTarget;
+  if(!target){
+    try{target=await selectUsbIphone({targetKey,lastKey,waitForDevices:!recoveryPending})}
+    catch(error){
+      if(recoveryPending&&error?.code==='USB_MUX_NOT_READY')assertCanChangeUsb();
+      throw error;
+    }
+  }
+  stage('已确认USB设备',{selection:targetKey?'manual':confirmedTarget?'automatic':'discovered'});
   signal?.throwIfAborted();
   const parent = target.parentInstance;
   const run = promisify(execFile);
@@ -86,43 +119,77 @@ async function prepareWiredConnection({signal,target:confirmedTarget,targetKey,l
     return require('./inspect.cjs').analyzeSnapshot(JSON.parse(stdout), {transitionAttempted:true});
   };
   let report = await read();
-  stage('已读取USB配置');
-  const requiresModeSwitch = !report.configurations.some(config=>config.mediaEndpoints);
-  if(requiresModeSwitch){
-    stage('请求切换CarPlay模式');
-    if(!Number.isInteger(report.activeUsbMuxInterface)) throw Object.assign(Error('USBMUX unavailable'),{code:'USB_MODE_FAILED'});
-    try {
-      await run(nativePath('AppleUsbMode.exe'), ['--parent-instance',parent,String(report.activeUsbMuxInterface),String(report.configurations.length),'--request-mode4'], {
-        windowsHide:true, timeout:13000, signal
-      });
-    } catch(error) {
-      const reason=String(error.stderr||'');
-      if(!reason.includes('mode4-no-confirmed-response')) throw Object.assign(Error('Apple USB mode request failed'),{code:'USB_MODE_FAILED'});
-    }
+  stage('已读取USB配置',{active:report.activeValue,selected:report.selected?.value,
+    configurations:report.configurations.map(({value,ncmControl,appleEthernet})=>({value,ncmControl,appleEthernet}))});
+  let trustChecked=false;
+  async function confirmTrust(){
+    if(trustChecked)return;
+    assertCanChangeUsb();
+    const fresh=await selectUsbIphone({targetKey:target.key,waitForDevices:false});
+    if(fresh.parentInstance.toUpperCase()!==parent.toUpperCase())throw Error('USB target changed');
+    target=fresh;
+    await checkAppleTrust(target.DeviceID,signal);
+    trustChecked=true;
+    stage('USB信任会话已确认');
+  }
+  const needsMode = !report.configurations.some(config=>config.mediaEndpoints);
+  if(!needsMode&&!report.selected){
+    throw Object.assign(Error('No CarPlay NCM configuration without Apple Ethernet'),{code:'USB_NCM_DEDICATED_UNAVAILABLE'});
   }
   let repaired=false;
-  let deadline = Date.now() + 5000;
-  let repairReport=report.selected ? report : undefined;
-  if(requiresModeSwitch)report=undefined;
+  if(needsMode){
+    planWindowsNcm(report);
+    await confirmTrust();
+    stage('Windows正在准备USB网卡',{reason:'mode-not-exposed',active:report.activeValue});
+    await prepareWindowsNcm(parent,report);
+    signal?.throwIfAborted();
+    repaired=true;
+    report=undefined;
+  }
+  const waitStarted=Date.now();
+  let deadline = waitStarted + (repaired?10000:5000);
+  let sameNonDedicated=0, nonDedicatedValue;
+  let repairReport=report?.selected ? report : undefined;
+  let lastProbe;
+  let probe;
   while(true){
     signal?.throwIfAborted();
+    let adapter;
     try {
       report ||= await read();
       if(report.selected)repairReport=report;
-      if (report.activeCandidate) {
-        const {controlInterface,usbMuxInterface}=report.activeCandidate;
-        const adapter=await findAdapter(parent,controlInterface,signal);
-        if (adapter) {
-          if (requiresModeSwitch||repaired) target=await selectUsbIphone({targetKey:target.key});
-          if (target.parentInstance.toUpperCase() !== parent.toUpperCase()) throw Error('USB target changed');
-          stage('USB网卡已就绪');
-          return {...adapter,parentInstance:parent,controlInterface,usbMuxInterface,deviceId:target.DeviceID,key:target.key};
-        }
+      // Windows may select the ordinary or shared-Ethernet configuration.
+      // Allow an active dedicated configuration time to acquire its address.
+      const configuration=report.configurations.find(config=>config.value===report.activeValue);
+      if(!repaired&&report.selected&&!report.activeCandidate&&configuration?.usbMuxInterface!==undefined){
+        sameNonDedicated=configuration.value===nonDedicatedValue?sameNonDedicated+1:1;
+        nonDedicatedValue=configuration.value;
+      }else{
+        sameNonDedicated=0;
       }
-    }catch(error){if(signal?.aborted)throw error}
-    if(Date.now()>=deadline){
+      if (report.activeCandidate) {
+        adapter=await findAdapter(parent,report.activeCandidate.controlInterface,signal);
+      }
+      probe=adapter?'ready':report.activeCandidate?'adapter-not-ready':'waiting-for-configuration';
+    }catch(error){if(signal?.aborted)throw error;sameNonDedicated=0;probe='query-failed'}
+    if(probe!==lastProbe){
+      lastProbe=probe;
+      stage('USB网卡枚举状态',{phase:probe,active:report?.activeValue,selected:report?.selected?.value,controlInterface:report?.activeCandidate?.controlInterface});
+    }
+    if(adapter){
+      const {controlInterface,usbMuxInterface}=report.activeCandidate;
+      target=await selectUsbIphone({targetKey:target.key,waitForDevices:repaired});
+      signal?.throwIfAborted();
+      if(target.parentInstance.toUpperCase()!==parent.toUpperCase())throw Error('USB target changed');
+      stage('USB网卡已就绪',{configuration:report.activeValue,controlInterface,usbMuxInterface});
+      return {...adapter,parentInstance:parent,controlInterface,usbMuxInterface,deviceId:target.DeviceID,key:target.key};
+    }
+    const now=Date.now();
+    if(now>=deadline||(sameNonDedicated>=2&&now-waitStarted>=1500)){
+      if(recoveryPending)assertCanChangeUsb();
       if(repaired||!repairReport)break;
-      stage('Windows正在准备USB网卡');
+      await confirmTrust();
+      stage('Windows正在准备USB网卡',{reason:probe,active:repairReport.activeValue,selected:repairReport.selected?.value});
       await prepareWindowsNcm(parent,repairReport);
       signal?.throwIfAborted();
       repaired=true;
@@ -131,7 +198,9 @@ async function prepareWiredConnection({signal,target:confirmedTarget,targetKey,l
     report=undefined;
     await wait(250,undefined,{signal});
   }
-  throw Object.assign(Error('Windows did not bind the CarPlay NCM adapter'),{code:'USB_NCM_NOT_READY'});
+  throw Object.assign(Error('Windows did not bind the CarPlay NCM adapter'),{
+    code:'USB_NCM_NOT_READY',diagnostic:{phase:probe,configuration:repairReport?.selected?.value,repairAttempted:repaired}
+  });
 }
 
 if (require.main === module) {
@@ -151,4 +220,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { prepareUsbParent, prepareWiredIphone, selectUsbIphone, prepareWiredConnection, prepareWindowsNcm, findAdapter };
+module.exports = { prepareUsbParent, prepareWiredIphone, selectUsbIphone, prepareWiredConnection, prepareWindowsNcm, findAdapter, hasPendingNcmRecovery,planWindowsNcm };

@@ -182,6 +182,7 @@ void printAdapter(const std::wstring& parent,unsigned mi) {
     const bool unique=scanAdapters(node,suffix,6,false,found);
     std::puts(unique&&!found.empty()?found.c_str():"null");
 }
+
 }
 
 int wmain(int argc,wchar_t** argv) {

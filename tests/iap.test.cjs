@@ -3,6 +3,23 @@ function harness(){const writes=[],stream=new Duplex({read(){},write(b,e,cb){wri
 test('iAP2 stream fragments, duplicate and out-of-order packets deliver one ordered CSM message',()=>{const {link}=harness(),received=[];link.on('csm',(id)=>received.push(id));const message=csm(0x1d00),a=packet(64,51,99,10,message.subarray(0,3)),b=packet(64,52,99,10,message.subarray(3));link.feed(b);link.feed(a.subarray(0,7));link.feed(a.subarray(7));link.feed(a);assert.deepEqual(received,[0x1d00]);link.close()});
 test('iAP2 checksum corruption does not deliver a control message',()=>{const {link}=harness(),received=[];link.on('csm',id=>received.push(id));const msg=packet(64,51,99,10,csm(0x1d00));msg[msg.length-1]^=1;link.feed(msg);assert.deepEqual(received,[]);link.close()});
 
+test('iAP2 reports a fragmented handoff only after its last packet is written',async t=>{
+ const {link,writes}=harness();
+ t.after(()=>link.close());
+ link.feed(packet(128,50,99,0,Buffer.from([1,1,0,64,15,160,1,244,4,3,10,0,2])));
+ let completed=0;
+ const handoff=csm(0x4301,[param(0,Buffer.alloc(90,1))]);
+ link.send(handoff,10,()=>completed++);
+ const payloads=()=>writes.filter(frame=>frame[7]===10).map(frame=>frame.subarray(9,-1));
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(payloads().length,1);
+ assert.equal(completed,0);
+ link.feed(packet(64,50,100,0));
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(Buffer.concat(payloads()),handoff);
+ assert.equal(completed,1);
+});
+
 test('iAP2 transport EOF ends retries and emits closure only once',()=>{
  const {link,writes}=harness();let closed=0,failed=0;
  link.on('transport-closed',()=>closed++);link.on('failed',()=>failed++);

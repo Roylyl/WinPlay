@@ -114,7 +114,7 @@ function inspect(config) {
   const summary = { value, configurationIndex, usbMux: muxInterfaces.length > 0, usbMuxInterface: mux?.iface.number,
     ncmControl: controls.length > 0, appleEthernet,
     mediaEndpoints: Boolean(ncm && mux) };
-  if (!mux || !ncm) return { summary };
+  if (!mux || !ncm || appleEthernet) return { summary };
   const selected = { value, configurationIndex, ...ncm, usbMuxInterface: mux.iface.number, usbMuxAlt: mux.iface.alt,
     usbMuxBulkIn: mux.pair.input, usbMuxBulkOut: mux.pair.output, appleEthernet };
   return { summary, selected };
@@ -131,14 +131,11 @@ function analyzeConfigurations(activeValue, rawBuffers, { transitionAttempted = 
   if (new Set(configurations.map(item => item.value)).size !== configurations.length) throw new RangeError('Duplicate bConfigurationValue');
   const active = parsed.find(item => item.summary.value === activeValue);
   if (activeValue !== 0 && !active) throw new RangeError('Active configuration is missing from the snapshot');
-  // The preferred configuration and the one already driving a native UsbNcm adapter can differ.
-  // Only the caller can verify that Windows has bound that adapter to this phone.
-  const report = { activeValue, activeUsbMuxInterface: active?.summary.usbMuxInterface,
-    activeCandidate: active?.selected, configurations };
   const candidates = parsed.map(entry => entry.selected).filter(Boolean);
-  const preferred = candidates.filter(item => item.appleEthernet);
-  const eligible = preferred.length ? preferred : transitionAttempted ? candidates : [];
-  const selected = eligible.find(item => item.value === activeValue) || eligible[0];
+  const activeCandidate = active?.selected;
+  const report = { activeValue, activeUsbMuxInterface: active?.summary.usbMuxInterface,
+    activeCandidate, configurations };
+  const selected = activeCandidate || candidates[0];
   if (!selected) return { action: transitionAttempted ? 'no-media-configuration' : 'request-mode-transition', ...report };
   return { action: selected.value === activeValue ? 'ready' : 'select-configuration', ...report, selected };
 }

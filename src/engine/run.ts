@@ -127,6 +127,7 @@ process.on('message',async(msg:any)=>{try{
  if(msg.command==='media'&&Number.isInteger(msg.index)&&msg.index>=1&&msg.index<=5)active?.sendMedia(msg.index)
  if(msg.command==='siri')active?.invokeSiri()
  if(msg.command==='knob'&&active){
+  if(msg.action==='back')active.sendKnob({back:true})
   if(msg.action==='press'&&typeof msg.down==='boolean')active.sendKnobSelect(msg.down)
   if(msg.action==='rotate'&&Number.isInteger(msg.steps)&&msg.steps!==0&&Math.abs(msg.steps)<=12)active.sendKnob({wheel:msg.steps})
  }
