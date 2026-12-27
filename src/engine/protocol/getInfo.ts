@@ -26,7 +26,7 @@ const CARPLAY_AUDIO_FEATURES = 0x10004540a00
 const CARPLAY_FEATURES_NO_AUDIO = Number(BigInt(CARPLAY_FEATURES) & ~BigInt(CARPLAY_AUDIO_FEATURES))
 
 export const MAIN_UUID = 'b7e6c5a0-1111-4000-8000-000000000001'
-export const ALT_UUID = 'b7e6c5a0-2222-4000-8000-000000000002'
+export const ALT_UUID = 'dd44b566-fa53-4893-b573-b6344b262958'
 
 // Resource arbitration constants (CarPlay "modes").
 const RESOURCE_SCREEN = 1
@@ -154,9 +154,12 @@ function displayEntry(d: CpDisplayConfig, type: number, uuid: string): PlistValu
     widthPixels: d.widthPixels,
     heightPixels: d.heightPixels,
     widthPhysical,
-    heightPhysical,
-    features: DISPLAY_FEATURE_HIGH_FIDELITY_TOUCH | DISPLAY_FEATURE_KNOBS,
-    primaryInputDevice: d.primaryInputDevice ?? PRIMARY_INPUT_KNOBS
+    heightPhysical
+  }
+  // The BMW IC is output-only. Touch and knob capabilities belong to type 110.
+  if (type === STREAM_TYPE_MAIN_SCREEN) {
+    entry.features = DISPLAY_FEATURE_HIGH_FIDELITY_TOUCH | DISPLAY_FEATURE_KNOBS
+    entry.primaryInputDevice = d.primaryInputDevice ?? PRIMARY_INPUT_KNOBS
   }
   const view = areaDict(d)
   if (view) {
@@ -198,6 +201,10 @@ export function buildInfoPlist(cfg: CpStackConfig): PlistValue {
       mediaHidDevice(MAIN_UUID),
       telephonyHidDevice(MAIN_UUID)
     ]
+  }
+
+  if (cfg.cluster) {
+    info.altScreenSuggestUIURLs = ['maps:/car/instrumentcluster', 'maps:/car/instrumentcluster/map']
   }
 
   // Head-unit icon on the CarPlay homescreen.

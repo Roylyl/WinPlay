@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+<title>WinPlay · iD8.5 仪表地图</title>
+<link rel="stylesheet" href="cluster.css">
+<body>
+<header>
+  <strong>iD8.5</strong><span>TYPE 111</span>
+  <output id="stats">1920 × 900</output>
+  <button id="overlay" aria-pressed="true">模拟仪表</button>
+  <button id="guide" aria-pressed="false">安全区</button>
+  <button id="key">请求关键帧</button>
+  <button id="toggle">停止地图</button>
+</header>
+<main>
+  <section>
+    <div id="video">
+      <canvas width="1920" height="900"></canvas>
+      <div id="safe" hidden><span>514, 192 · 612 × 526</span></div>
+      <p id="status"></p>
+    </div>
+    <div id="gauges">
+      <svg viewBox="0 0 2400 900" aria-hidden="true">
+        <defs>
+          <!-- Side fades follow the two slopes of the dials. Both meet at y=370.
+               Keep the map clear over x=894..1506, y=192..718. -->
+          <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="432" x2="675" y1="0" y2="0">
+            <stop stop-color="#10132b"/>
+            <stop offset=".32" stop-color="#121733" stop-opacity=".84"/>
+            <stop offset=".76" stop-color="#171d39" stop-opacity=".22"/>
+            <stop offset="1" stop-color="#171d39" stop-opacity="0"/>
+          </linearGradient>
+          <linearGradient id="upper" href="#edge" gradientTransform="translate(0 370) skewX(-41)"/>
+          <linearGradient id="lower" href="#edge" gradientTransform="translate(0 370) skewX(32)"/>
+          <linearGradient id="shade" x2="0" y2="1">
+            <stop stop-color="#292843"/>
+            <stop offset=".11" stop-color="#171932"/>
+            <stop offset=".21" stop-color="#15172c" stop-opacity="0"/>
+            <stop offset=".8" stop-color="#0a1023" stop-opacity="0"/>
+            <stop offset=".89" stop-color="#0e1124"/>
+            <stop offset="1" stop-color="#090c19"/>
+          </linearGradient>
+          <radialGradient id="readout">
+            <stop stop-color="#080b1e" stop-opacity=".95"/>
+            <stop offset=".55" stop-color="#080b1e" stop-opacity=".78"/>
+            <stop offset=".82" stop-color="#0c1027" stop-opacity=".34"/>
+            <stop offset="1" stop-color="#10142c" stop-opacity="0"/>
+          </radialGradient>
+          <!-- Leave the entire guidance rectangle untouched, even at fractional DPI. -->
+          <clipPath id="outsideSafe">
+            <path clip-rule="evenodd" d="M0 0H2400V900H0Z M894 192H1506V718H894Z"/>
+          </clipPath>
+          <g id="wing">
+            <rect width="1020" height="370" fill="url(#upper)"/>
+            <rect y="370" width="1020" height="530" fill="url(#lower)"/>
+          </g>
+          <linearGradient id="ice" x2=".35" y2="1">
+            <stop stop-color="#154485"/><stop offset=".34" stop-color="#74c7ff"/>
+            <stop offset=".62" stop-color="#225d99"/><stop offset="1" stop-color="#a8dfff"/>
+          </linearGradient>
+          <linearGradient id="panel" x2="1" y2=".3">
+            <stop stop-color="#102143"/><stop offset=".65" stop-color="#294e91"/><stop offset="1" stop-color="#11162b"/>
+          </linearGradient>
+          <linearGradient id="power" x1="0" y1=".8" x2="1" y2=".2">
+            <stop stop-color="#1b254c"/><stop offset=".28" stop-color="#506ac3"/>
+            <stop offset=".55" stop-color="#ffb9ce"/><stop offset=".7" stop-color="#ffe2b9"/><stop offset="1" stop-color="#7ca6ed"/>
+          </linearGradient>
+          <pattern id="mesh" width="120" height="140" patternUnits="userSpaceOnUse">
+            <path d="M0 0V140L120 70Z M120 0L0 70L120 140" stroke="#d4edff" stroke-opacity=".44" stroke-width="2" fill="none"/>
+          </pattern>
+          <path id="rim" d="M482 92H351L124 353Q104 375 123 403L387 795H493L244 407Q226 380 247 356Z"/>
+          <g id="dial">
+            <path d="M375 93H650L386 365L707 746H412L167 382Z" fill="url(#panel)"/>
+            <path d="M368 460L453 357L713 747H551Z" fill="url(#power)"/>
+            <path d="M368 460L453 357L612 595" fill="none" stroke="#e8f2ff" stroke-width="3"/>
+            <use href="#rim" fill="url(#ice)"/><use href="#rim" fill="url(#mesh)" stroke="#a6d5ff" stroke-width="3"/>
+            <path d="M564 90H350L124 353Q104 375 123 403L387 795H565" fill="none" stroke="#edfaff" stroke-width="14"/>
+            <path d="M205 262h49M287 175h50M123 372h50M188 482h46M260 587h45M326 691h44" stroke="#f1faff" stroke-width="6"/>
+            <path d="M487 94h175l-41 52H435Z" fill="#0d1630"/>
+            <path d="M562 90h33" stroke="#2bdfff" stroke-width="7"/>
+            <path d="M598 90h28" stroke="#177dff" stroke-width="7"/>
+            <path d="M629 90h28" stroke="#ff3553" stroke-width="7"/>
+            <path d="M566 795H707L728 783" stroke="#ffd8aa" stroke-width="8" fill="none"/>
+          </g>
+        </defs>
+        <g clip-path="url(#outsideSafe)">
+          <g shape-rendering="crispEdges">
+            <use href="#wing"/>
+            <use href="#wing" transform="translate(2400 0) scale(-1 1)"/>
+          </g>
+          <rect width="2400" height="900" fill="url(#shade)"/>
+          <path d="M928 0H1472L1432 174Q1430 187 1416 187H984Q970 187 968 174Z" fill="#0b0c17"/>
+          <ellipse cx="544" cy="405" rx="350" ry="246" fill="url(#readout)"/>
+          <ellipse cx="1856" cy="405" rx="350" ry="246" fill="url(#readout)"/>
+        </g>
+        <use href="#dial"/>
+        <use href="#dial" transform="translate(2400 0) scale(-1 1)"/>
+        <g class="readouts" fill="#f7fbff" text-anchor="middle" font-size="42">
+          <text x="579" y="137">260<tspan font-size="33"> km/h</tspan></text>
+          <text x="460" y="217">200</text><text x="372" y="302">150</text>
+          <text x="300" y="395">120</text><text x="322" y="495">90</text>
+          <text x="388" y="597">60</text><text x="457" y="699">30</text>
+          <text x="520" y="783">0</text>
+          <text x="1821" y="137"><tspan font-size="33">Power % </tspan>100</text>
+          <text x="2004" y="260">75</text><text x="2100" y="395">50</text>
+          <text x="2062" y="512">25</text><text x="1985" y="632">0</text>
+          <text x="644" y="471" font-size="175" font-weight="300">0</text>
+          <text x="747" y="469" font-size="38">km/h</text>
+          <text x="1770" y="471" font-size="175" font-weight="300">P</text>
+        </g>
+      </svg>
+    </div>
+  </section>
+</main>
+<script src="i18n.js"></script>
+<script src="video-decoder.js"></script>
+<script src="cluster.js"></script>
+</body>
+</html>

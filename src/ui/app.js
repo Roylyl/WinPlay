@@ -277,12 +277,13 @@ winplay.on(message=>{
     if(navigator.mediaSession){navigator.mediaSession.metadata=null;navigator.mediaSession.playbackState='none';for(const action of ['play','pause','previoustrack','nexttrack','seekto']){try{navigator.mediaSession.setActionHandler(action,null)}catch{}}}
     if(!failed){lastReceiverStatus='';text('status','接收已停止');text('status-detail','可以重新启动接收。')}mediaFormat=undefined;text('actual-media-format','等待iPhone协商');
   }
+  if(message.type==='cluster-enabled')$('show-cluster').checked=message.enabled;
   if(message.type==='metrics'){$('show-video').disabled=!(running&&message.decodedWidth);$('metric-request').textContent=message.requested+'fps';$('metric-attempt').textContent=running?message.attempt+'fps':'—';$('metric-received').textContent=running?message.receivedFps.toFixed(1)+'fps':'—';$('metric-decoded').textContent=running?(message.decodedFps||0).toFixed(1)+'fps':'—';if(message.decodedWidth)text('video-size','实际解码尺寸：{width}×{height}',{width:message.decodedWidth,height:message.decodedHeight})}
   if(message.type==='audio-config'&&message.opts.media){mediaFormat=message.opts;renderMediaFormat()}
   if(message.type==='now-playing')metadata(message.state,message.artChanged);if(message.type==='position')position(message.positionMs);window.winplayAudio?.handle(message);
 });
 (async()=>{
-  const r=await call('state');if(!r.ok)return;config=r.settings;config.language=config.language||'system';locale=r.locale||navigator.language;resolutionChoice=config.resolutionMode;updateState=r.updates||{};theme(r.dark);state(r.running);$('show-video').disabled=!(r.running&&r.stats?.decodedWidth);$('about-version').textContent=r.version;literal('architecture',r.architecture||'x64');
+  const r=await call('state');if(!r.ok)return;config=r.settings;config.language=config.language||'system';locale=r.locale||navigator.language;resolutionChoice=config.resolutionMode;updateState=r.updates||{};theme(r.dark);state(r.running);$('show-cluster').checked=!!r.clusterEnabled;$('show-video').disabled=!(r.running&&r.stats?.decodedWidth);$('about-version').textContent=r.version;literal('architecture',r.architecture||'x64');
   if(r.recoveringVideo&&running)showReceiverRecovering();
   else if(r.connected&&running)showReceiverConnected();
   connectionFields();renderWired(r.wired);
@@ -313,6 +314,14 @@ winplay.on(message=>{
   $('resolutionPreset').onchange=async()=>{const value=$('resolutionPreset').value;resolutionChoice=value;$('custom-size').hidden=value!=='custom';if(value==='native')await saveDisplay({fullScreen:true});else if(value==='custom')await saveDisplay({fullScreen:false,width:Number($('width').value),height:Number($('height').value)});else{const [width,height]=value.split('x').map(Number);await saveDisplay({fullScreen:false,width,height})}};
   $('width').oninput=$('height').oninput=()=>{$('request-pixels').textContent=($('width').value||'—')+'×'+($('height').value||'—')};
   $('width').onchange=$('height').onchange=()=>saveDisplay({width:Number($('width').value),height:Number($('height').value)});$('fullScreen').onchange=()=>saveDisplay({fullScreen:$('fullScreen').checked});$('displayId').onchange=()=>{const item=displayItems.find(d=>d.id===Number($('displayId').value));if(item){$('strictPixels').disabled=true;$('strictPixels').checked=false;for(const option of $('resolutionPreset').options)if(option.value==='native')option.disabled=true;saveDisplay({displayId:item.id})}};
+  $('show-cluster').onchange=async event=>{
+    const toggle=event.currentTarget;
+    toggle.disabled=true;
+    try{
+      const result=await call('set-cluster',toggle.checked);
+      toggle.checked=!!result.enabled;
+    }finally{toggle.disabled=false}
+  };
   $('start').onclick=async()=>{const active=running;$('start').disabled=true;try{const saved=await Promise.all([...pendingSaves]);if(displayError){showPage('display');result('display-error',displayError);return}if(saved.some(value=>!value.ok&&value.code!=='display-save-superseded'))return;await window.winplayAudio.prepare(config);await call(active?'restart':'start')}finally{$('start').disabled=false}};$('stop').onclick=()=>call('stop');$('show-video').onclick=()=>call('show-video');
   $('audioEnabled').checked=config.audioEnabled!==false;$('audioEnabled').onchange=()=>save('audioEnabled',$('audioEnabled').checked);$('open-auth').onclick=()=>call('open-auth');$('open-log').onclick=()=>call('open-log');bindPeripherals(peripheralSnapshot&&peripheralSnapshot.sequence>(r.peripheral?.sequence??-1)?peripheralSnapshot:r.peripheral);
   $('autoReconnect').checked=config.autoReconnect===true;$('autoReconnect').onchange=()=>save('autoReconnect',$('autoReconnect').checked);

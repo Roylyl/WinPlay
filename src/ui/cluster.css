@@ -1,0 +1,24 @@
+*{box-sizing:border-box}
+body{margin:0;background:#04080e;color:#ecf5ff;font:14px "Segoe UI","Microsoft YaHei",sans-serif}
+header{height:54px;padding:0 16px;display:flex;align-items:center;gap:10px;background:#101927;border-bottom:1px solid #26374b}
+strong{font:italic 700 20px "Segoe UI"}
+span{font-size:11px;letter-spacing:1px;color:#77c7ff}
+output{flex:1;font:13px Consolas;color:#b4c8dc}
+button{background:#192739;border:1px solid #35475c;border-radius:6px;color:inherit;padding:6px 12px;cursor:pointer}
+button[aria-pressed=true]{color:#93d9ff;background:#133858;border-color:#39759b}
+button:hover{background:#315372}
+button:disabled{opacity:.45}
+main{height:calc(100vh - 54px);display:grid;place-items:center}
+/* Photo-calibrated instrument face and unmodified Type 111 video share a
+   vertical scale. In raw mode the video fills the entire preview. */
+section{--face:2400;position:relative;overflow:hidden;width:min(100vw, (100vh - 54px)*var(--face)/900);aspect-ratio:var(--face)/900;background:radial-gradient(ellipse at bottom,#17304b,transparent 75%)}
+section:has(#gauges[hidden]){--face:1920}
+#video{position:absolute;width:calc(1920/var(--face)*100%);height:100%;left:calc((1200 - 820)/var(--face)*100%)}
+section:has(#gauges[hidden]) #video{left:0}
+#safe,p{z-index:1}
+#safe span{position:absolute;bottom:100%;left:0;color:#ffd890;background:#080f1ed9;letter-spacing:0;padding:2px 5px;white-space:nowrap}
+canvas,svg,#gauges{position:absolute;inset:0;width:100%;height:100%}
+#safe{position:absolute;left:calc(514/1920*100%);top:calc(192/900*100%);width:calc(612/1920*100%);height:calc(526/900*100%);border:1px dashed #ffbd53;color:#ffd890;padding:6px;text-shadow:0 1px 3px black;font:12px Consolas}
+p{position:absolute;left:calc(820/1920*100%);top:calc(455/900*100%);transform:translate(-50%,-50%);margin:0;padding:10px 16px;background:#07111fd9;border-radius:8px;color:#cfdef0}
+p:empty{display:none}
+.readouts{text-shadow:0 2px 7px #050818,0 0 14px #0f2149}

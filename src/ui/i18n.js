@@ -2,6 +2,19 @@
   'use strict';
   // Translate only application-owned phrases. Device names, media titles and raw logs stay untouched.
   const entries=[
+    ['仪表地图','儀表地圖','Cluster map'],
+    ['模拟仪表','模擬儀表','Gauges'],
+    ['安全区','安全區','Safe area'],
+    ['请求关键帧','請求關鍵影格','Keyframe'],
+    ['停止地图','停止地圖','Stop map'],
+    ['请求地图','請求地圖','Start map'],
+    ['地图已停止','地圖已停止','Map stopped'],
+    ['等待主屏连接和仪表地图流','等待主螢幕連線和儀表地圖串流','Waiting for the main display and cluster map'],
+    ['已收到配置，等待关键帧','已收到設定，等待關鍵影格','Waiting for a keyframe'],
+    ['正在恢复','正在恢復','Recovering'],
+    ['请在主窗口点击“应用并重新连接”以启用仪表地图','請在主視窗按「套用並重新連線」以啟用儀表地圖','Reconnect from the main window to enable the cluster map'],
+    ['已请求仪表地图，等待 Type 111 视频配置','已請求儀表地圖，等待 Type 111 影片設定','Map requested, waiting for Type 111 video configuration'],
+    ['超过 3 秒未收到新画面','超過 3 秒未收到新畫面','No new frames for over 3 seconds'],
     ["回退","返回","Back"],
     ['连接方式','連線方式','Connection type'],
     ['USB直连','USB直接連線','USB connection'],

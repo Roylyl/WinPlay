@@ -44,6 +44,7 @@ function fixture(wired = false) {
   }).exports;
   const workerPath=wired?'src/wired/receiver.cjs':'build/engine/run.js';
   const worker=load(workerPath,{process,require(name){
+    if(name.endsWith('cluster'))return require('../build/engine/cluster');
     if(/(?:^|[\\/])media$/.test(name))return media;
     if(/(?:^|[\\/])workerPeripheral$/.test(name))return {createWorkerPeripheral:()=>({handle:()=>false})};
     return name==='node:path'?path:{};

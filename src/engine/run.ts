@@ -17,8 +17,10 @@ import { audioStreamVolume,closeMedia,micPacket,reportAudioTransport } from './m
 import { createWorkerPeripheral } from './workerPeripheral'
 import { accessPointIdentifier, receiverNetwork } from './networkMode'
 import { HandoffRecovery } from './handoffRecovery'
+import { ClusterReceiver, instrumentDisplay } from './cluster'
 import { VideoFrameGate } from './videoFrameGate'
 const send=(msg:any)=>{if(process.connected)process.send?.(msg)}
+const cluster = new ClusterReceiver(send)
 // Upstream raw diagnostics contain phone identifiers and network addresses.
 // The release exposes only our explicit status messages and numeric metrics.
 console.log=()=>{};console.warn=()=>{};console.error=()=>{}
@@ -46,7 +48,7 @@ async function begin(cfg:any){attemptStarted=Date.now();settings=cfg;currentFps=
  const armVideoDeadline=()=>{if(videoDeadline)clearTimeout(videoDeadline);videoDeadline=setTimeout(()=>{if(!hadVideo&&!stopRequested){status(networkConfirmed?'CarPlay视频连接超时':'iPhone网络连接超时',networkConfirmed?'请检查当前无线模式的网络接口和防火墙':networkWaitDetail);shutdown()}},45000)}
  const deviceId=accessoryDeviceId(identity.pubRaw)
  const icons=[256,512].map(size=>({widthPixels:size,heightPixels:size,data:fs.readFileSync(path.join(process.env.WINPLAY_RESOURCES!,'icons',`winplay-${size}.png`))}))
- const config={networkScope:nic.scope,deviceName:'WinPlay',deviceId,btMac:bt.adapter,sourceVersion:'950.7.1',hevc:false,h264:true,main:{widthPixels:cfg.width,heightPixels:cfg.height,fps:cfg.fps,primaryInputDevice:1,viewArea:{top:0,bottom:0,left:0,right:0},safeArea:{top:0,bottom:0,left:0,right:0},safeAreaDrawOutside:true},port:17000,entertainmentSampleRate:48000 as const,audioVolume:(type:number)=>audioStreamVolume(type,settings),audioDevice:()=>settings.outputDevice||undefined,audioInputDevice:()=>settings.inputDevice||undefined,mfi:signer,oemLabel:'WinPlay',icons,rightHandDrive:false}
+ const config={cluster:cfg.clusterEnabled===true?instrumentDisplay:undefined,networkScope:nic.scope,deviceName:'WinPlay',deviceId,btMac:bt.adapter,sourceVersion:'950.7.1',hevc:false,h264:true,main:{widthPixels:cfg.width,heightPixels:cfg.height,fps:cfg.fps,primaryInputDevice:1,viewArea:{top:0,bottom:0,left:0,right:0},safeArea:{top:0,bottom:0,left:0,right:0},safeAreaDrawOutside:true},port:17000,entertainmentSampleRate:48000 as const,audioVolume:(type:number)=>audioStreamVolume(type,settings),audioDevice:()=>settings.outputDevice||undefined,audioInputDevice:()=>settings.inputDevice||undefined,mfi:signer,oemLabel:'WinPlay',icons,rightHandDrive:false}
  let activeLink:IapLink,bootstrapAccessory:Accessory|undefined;const accessories=new Set<Accessory>(),openLinks=new Set<IapLink>()
  const applyGuard=(fps:number)=>{config.main.fps=fps;currentFps=fps;guard=new FrameRateFallback(fps,next=>{
   if(stopRequested||hadVideo)return
@@ -60,7 +62,7 @@ async function begin(cfg:any){attemptStarted=Date.now();settings=cfg;currentFps=
   stack.on('session-active',()=>{
    if(stopRequested||!sessions.has(stack)||!stack.hasVerifiedSession)return
    if(active&&active!==stack){diagnostic('拒绝额外会话',{connection:connectionId});stack.stop();return}
-   const first=active!==stack;active=stack;peripheral.select(stack)
+   const first=active!==stack;active=stack;if(config.cluster)cluster.select(stack);peripheral.select(stack)
    // TCP probes do not establish a session. Suppress bootstrap only after
    // pair-verify, target-device selection and the authenticated RECORD request.
    networkConfirmed=true;handoffRecovery?.networkConnected();if(networkDeadline){clearTimeout(networkDeadline);networkDeadline=undefined}if(first&&currentFps<=60)armVideoDeadline()
@@ -115,7 +117,7 @@ async function begin(cfg:any){attemptStarted=Date.now();settings=cfg;currentFps=
  })
  process.once('exit',()=>{for(const a of accessories)a.close()})
  let videoDiagnosticTick=0
- ticker=setInterval(()=>{videoGate?.tick();send({type:'metrics',requested:settings.fps,attempt:currentFps,receivedFps:receivedFrames});receivedFrames=0;if(++videoDiagnosticTick%10===0)reportAudioTransport();if(videoDiagnosticTick%10===0&&videoGate)send({type:'video-diagnostic',...videoGate.diagnostics()});if(playing)send({type:'position',positionMs:playing.position()})},1000)
+ ticker=setInterval(()=>{videoGate?.tick();cluster.tick();send({type:'metrics',requested:settings.fps,attempt:currentFps,receivedFps:receivedFrames});receivedFrames=0;if(++videoDiagnosticTick%10===0)reportAudioTransport();if(videoDiagnosticTick%10===0&&videoGate)send({type:'video-diagnostic',...videoGate.diagnostics()});if(playing)send({type:'position',positionMs:playing.position()})},1000)
  send({type:'started',requested:cfg.fps});status(cfg.wirelessMode==='lan'?'局域网接收已启动，请确认两端在同一Wi-Fi':'本机热点接收已启动，请让iPhone接入Windows移动热点')
 }
 function shutdown(){
@@ -139,6 +141,7 @@ process.on('message',async(msg:any)=>{try{
  if(msg.command==='start')await begin(msg.settings)
  if(msg.command==='stop')shutdown()
  if(msg.command==='request-keyframe')(active||videoOwner)?.forceMainKeyframe()
+ cluster.command(msg)
  if(msg.command==='video-ack')videoGate?.ack(msg)
  if(msg.command==='video-recover')videoGate?.recover(msg.reason==='ipc-overflow'?'ipc-overflow':'transport-overflow')
  if(msg.command==='touch'&&active){const {x,y,down}=msg;if(Number.isFinite(x)&&Number.isFinite(y))active.sendTouches([{x:Math.min(1,Math.max(0,x)),y:Math.min(1,Math.max(0,y)),down:!!down,id:0}])}

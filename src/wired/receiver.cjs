@@ -20,6 +20,8 @@ const {audioStreamVolume,closeMedia,micPacket,reportAudioTransport}=require(path
 const {createWorkerPeripheral}=require(path.join(engine,'workerPeripheral'));
 
 const send = process.send?.bind(process);
+const {ClusterReceiver,instrumentDisplay}=require(path.join(engine,'cluster'));
+const cluster=new ClusterReceiver(message=>{if(process.connected)send(message)});
 const peripheral=createWorkerPeripheral(message=>{if(process.connected)send?.(message)});
 const status = (text, detail='') => send?.({type:'status',status:text,detail});
 const diagnostic = (stage, detail='') => send?.({type:'diagnostic',status:`连接诊断：${stage}`,detail});
@@ -81,6 +83,7 @@ async function begin(configured) {
   const signer=new LocalSigner(path.join(process.env.WINPLAY_DATA,'authentication'));
   const identityConfig={serial:'WINPLAY-'+identity.pairingId,btMac:'',ssid:'',password:''};
   const config={
+    cluster:settings.clusterEnabled===true?instrumentDisplay:undefined,
     networkScope:scope.index,deviceName:'WinPlay',deviceId:accessoryDeviceId(identity.pubRaw),btMac:usb.mac,
     sourceVersion:'950.7.1',hevc:false,h264:true,port:17000,entertainmentSampleRate:48000,mfi:signer,
     audioVolume:type=>audioStreamVolume(type,settings),oemLabel:'WinPlay',rightHandDrive:false,
@@ -243,6 +246,7 @@ async function begin(configured) {
     stack.on('session-active',()=>{
       if(!stack.hasVerifiedSession||(active&&active!==stack)){socket.destroy();return;}
       active=stack;
+      if(config.cluster)cluster.select(stack);
       peripheral.select(stack);
       if(!sessionEstablished){
         sessionEstablished=true;
@@ -318,6 +322,7 @@ async function begin(configured) {
   armDeadline();
   metrics=setInterval(()=>{
     gate.tick();
+    cluster.tick();
     send({type:'metrics',requested:settings.fps,attempt:config.main.fps,receivedFps:receivedFrames});
     receivedFrames=0;
     if(++metricsTicks%10===0&&receivedVideo)send({type:'video-diagnostic',...gate.diagnostics()});
@@ -333,6 +338,7 @@ process.on('message',msg=>{
     stop('startup-error');
   });
   if(msg?.command==='stop')stop('requested');
+  cluster.command(msg);
   if(msg?.command==='video-ack')gate?.ack(msg);
   if(msg?.command==='video-recover')gate?.recover(msg.reason==='ipc-overflow'?'ipc-overflow':'transport-overflow');
   if(msg?.command==='request-keyframe')active?.forceMainKeyframe();

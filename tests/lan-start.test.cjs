@@ -5,7 +5,7 @@ function receiver(readWlan,waitForNetwork=async()=>({ok:true,name:'Wi-Fi',item:{
  const source=fs.readFileSync(require.resolve('../src/main.cjs'),'utf8');
  const config={wirelessMode:'lan',lanSsid:'Public Test',lanPassword:'public-fixture',lanChannel:6,lanNetworkInterface:'Wi-Fi',lanAccessPointMac:'02:00:00:00:00:01',targetBluetooth:'02:00:00:00:00:02'};
  const messages=[],logs=[],events=[];
- const context={running:false,settings:config,connectionEpoch:0,retiringReceiver:undefined,passiveReconnect:{cancel(){}},app:{getVersion:()=> '1.2.2'},os:{release:()=> 'test'},process:{arch:'x64'},AbortController,resolveConnectionSettings,refreshLanParameters,readCurrentNetwork:(mode,options)=>mode==='hotspot'?readHotspot(options):readWlan('read-network',undefined,options),
+ const context={instrument:undefined,clusterActive:false,running:false,settings:config,connectionEpoch:0,retiringReceiver:undefined,passiveReconnect:{cancel(){}},app:{getVersion:()=> '1.2.2'},os:{release:()=> 'test'},process:{arch:'x64'},AbortController,resolveConnectionSettings,refreshLanParameters,readCurrentNetwork:(mode,options)=>mode==='hotspot'?readHotspot(options):readWlan('read-network',undefined,options),
   selectedDisplay:()=>({}),displayPixels:()=>({}),videoSize:()=>({width:1280,height:720}),validateSettings:()=>{},
   send:type=>events.push(type),updateTray:()=>{},createVideo:()=>events.push('create-video'),log:(status,detail)=>logs.push({status,detail}),
   stopped:()=>{context.running=false;events.push('stopped')},
@@ -22,9 +22,20 @@ test('LAN starts using current router parameters without rewriting saved credent
  await r.context.start();
  assert.equal(readOptions.interfaceName,'Wi-Fi');assert.equal(r.messages.length,1);
  const settings=r.messages[0].settings;
+ assert.equal(settings.clusterEnabled,false);
  assert.equal(settings.channel,44);assert.equal(settings.accessPointMac,'02:00:00:00:00:04');assert.equal(settings.password,'public-fixture');
  assert.equal(r.config.lanChannel,6);assert.equal(r.config.lanAccessPointMac,'02:00:00:00:00:01');
  assert.equal(r.events.includes('create-video'),false);
+});
+
+test('enabling the instrument before starting advertises it and requests the map',async()=>{
+ const r=receiver(async()=>({ok:true,interfaceName:'Wi-Fi',ssid:'Public Test',channel:44,bssid:'02:00:00:00:00:04'}));
+ r.context.instrument={};
+ r.context.clusterActive=true;
+ await r.context.start();
+ assert.equal(r.messages[0].settings.clusterEnabled,true);
+ assert.equal(r.messages[1].command,'cluster-active');
+ assert.equal(r.messages[1].active,true);
 });
 
 test('a different current Wi-Fi reports configuration mismatch before starting the receiver',async()=>{

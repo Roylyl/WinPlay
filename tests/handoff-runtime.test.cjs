@@ -39,6 +39,7 @@ async function receiver({interruptAt,fps=60}={}){
   './discovery':{Discovery:class{announce(){announcements++}summary(){return {}}destroy(){}}},'./protocol/cpStack':{CpStack},
   './protocol/identity':{loadOrCreateIdentity:()=>({pubRaw:Buffer.alloc(32),pkHex:'public-fixture',pairingId:'public-fixture'}),accessoryDeviceId:()=>mac},
   './auth':{LocalSigner:class{}},'./storage':{dataDir:'public-fixture'},
+  './cluster':require('../build/engine/cluster'),
   './frameRateFallback':fallbackModule.exports,
   './iap':{Accessory,IapLink:class extends EventEmitter{constructor(stream){super();this.stream=stream}send(){}close(){}}},
   './nowPlaying':{NowPlaying:class{position(){return 0}close(){}}},'./relay':{setIapRelayFactory:value=>relayFactory=value},

@@ -54,7 +54,7 @@ const STREAM_TYPE_ALT_AUDIO = 101
 const STREAM_TYPE_MAIN_HIGH_AUDIO = 102
 
 // The CarPlay URL rendered on the instrument-cluster (alt) screen.
-const CLUSTER_MAP_URL = 'maps:/car/instrumentcluster/map'
+const CLUSTER_MAP_URL = 'maps:/car/instrumentcluster/map?showCompass=user&showETA=yes&showSpeedLimit=no'
 
 // AAC-LC audioFormat bits (kAirPlayAudioFormat_*): 44.1k / 48k stereo.
 const AAC_LC_44K_STEREO = 0x400000
@@ -153,6 +153,7 @@ interface CpSession {
   timing: TimingSync | null
   keepAlive: KeepAliveServer | null
   screen: ScreenStream | null
+  clusterId?: string
   clusterScreen: ScreenStream | null
   clusterCodecEmitted: boolean
   /** One record per audio stream (media/alt/high), created during SETUP: its media
@@ -651,12 +652,15 @@ export class CpStack extends EventEmitter {
    *  just those and leave the rest (nav, screen, timing) running. A TEARDOWN with no
    *  stream list is a session-level teardown and takes the whole session down. */
   private _handleTeardown(req: RtspRequest, session: CpSession): RtspResponse {
+    let clusterId: string | undefined
     let types: number[] = []
     try {
       const body = decodeBplist(req.body) as Record<string, PlistValue>
       for(const key of ['reason','reasonCode','errorCode','status'])if(typeof body?.[key]==='number'||typeof body?.[key]==='bigint')this.emit('protocol-state','iPhone结束会话',key+'='+String(body[key]));
       const streams = body?.streams
       if (Array.isArray(streams)) {
+        const cluster = streams.find(s => Number((s as Record<string, PlistValue>).type) === STREAM_TYPE_ALT_SCREEN) as Record<string, PlistValue> | undefined
+        if (cluster?.streamConnectionID != null) clusterId = String(cluster.streamConnectionID)
         types = streams.map((s) => Number((s as Record<string, PlistValue>).type))
       }
     } catch {
@@ -673,6 +677,14 @@ export class CpStack extends EventEmitter {
       if (type === STREAM_TYPE_MAIN_SCREEN) {
         session.screen?.stop()
         session.screen = null
+        continue
+      }
+      if (type === STREAM_TYPE_ALT_SCREEN) {
+        if (clusterId !== undefined && clusterId !== session.clusterId) continue
+        session.clusterScreen?.stop()
+        session.clusterScreen = null
+        session.clusterId = undefined
+        this.emit('cluster-video-ended')
         continue
       }
       const idx = session.audioMeta.findIndex((m) => m.type === type)
@@ -1391,11 +1403,22 @@ export class CpStack extends EventEmitter {
     })
     screen.on('connected',()=>this.emit('protocol-state','视频TCP通道已连接',''))
     screen.on('receive-error',s=>this.emit('protocol-state',s,''))
-    screen.on('ended',()=>this.emit(isCluster?'cluster-video-ended':'video-ended'))
+    screen.on('ended', () => {
+      if (!isCluster) this.emit('video-ended')
+      else if (session.clusterScreen === screen) this.emit('cluster-video-ended')
+    })
     const port = await screen.listen()
     this._ensureSessionOpen(session, () => screen.stop())
     this.emit('protocol-state','视频接收端口已就绪','TCP '+port)
-    if (isCluster) session.clusterScreen = screen
+    if (isCluster) {
+      if (session.clusterScreen) {
+        session.clusterScreen.stop()
+        this.emit('cluster-video-ended')
+      }
+      session.clusterScreen = screen
+      session.clusterId = String(streamId)
+      session.clusterCodecEmitted = false
+    }
     else {session.screen = screen;screen.setPaused(this._mainVideoPaused)}
     console.log(
       `[cpStack] SETUP screen (type ${isCluster ? 111 : 110}, dataPort=${port}, codec=${codec}, id=${streamId})`
@@ -1429,6 +1452,10 @@ export class CpStack extends EventEmitter {
     this._sendEventCommand(s, encodeBplist({ type: 'forceKeyFrame', params: { uuid: MAIN_UUID } }))
   }
 
+  setClusterBackpressure(paused: boolean): void {
+    this._active?.clusterScreen?.setPaused(paused)
+  }
+
   forceClusterKeyframe(): void {
     const s = this._active
     if (!s || !s.mainStreamReady || !this._clusterWantActive) {
@@ -1460,6 +1487,7 @@ export class CpStack extends EventEmitter {
   }
 
   private _activateClusterStream(s: CpSession): void {
+    this.emit('cluster-requested')
     this._sendEventCommand(
       s,
       encodeBplist({ type: 'showUI', params: { uuid: ALT_UUID, url: CLUSTER_MAP_URL } })
