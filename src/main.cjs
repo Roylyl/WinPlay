@@ -1,5 +1,6 @@
 const {app,BrowserWindow,ipcMain,screen,nativeTheme,dialog,shell,safeStorage,session,Tray,Menu}=require('electron');
 const {fork,execFile}=require('node:child_process');const fs=require('node:fs');const path=require('node:path');const os=require('node:os');
+const {launchDesktop,createVideoSurface}=require('./desktop.cjs');
 const {SystemMedia}=require('./system-media.cjs');
 const I18n=require('./ui/i18n.js');
 const {Updates,AUTO_CHECK_INTERVAL_MS}=require('./updates.cjs');
@@ -12,7 +13,7 @@ const {listUsbIphones,chooseUsbIphone}=require('./wired/iphone-target.cjs');
 const {prepareWiredConnection,hasPendingNcmRecovery}=require('./wired/prepare.cjs');
 app.commandLine.appendSwitch('disable-features','HardwareMediaKeyHandling,MediaSessionService');
 const {resolveConnectionSettings,refreshLanParameters}=require('./connection-settings.cjs');
-const {chooseCloseBehavior,validateCloseBehavior}=require('./close-behavior.cjs');
+const {validateCloseBehavior}=require('./close-behavior.cjs');
 const {physicalDisplay,videoSize,dipVideoBounds,presentationSize}=require('./display-settings.cjs');
 const windowSelfTest=process.argv.includes('--window-self-test'),selfTest=windowSelfTest||process.argv.includes('--self-test');
 if(!selfTest&&!app.requestSingleInstanceLock()){app.quit();process.exit(0)}
@@ -21,6 +22,8 @@ const appId='io.github.roylyl.winplay';
 app.setName('WinPlay');app.setAppUserModelId(appId);app.setPath('userData',selfTest?fs.mkdtempSync(path.join(os.tmpdir(),'winplay-test-')):path.join(app.getPath('appData'),'WinPlay'));
 const root=path.resolve(__dirname,'..'),uiRoot=path.join(__dirname,'ui');
 const resources=app.isPackaged?process.resourcesPath:path.join(root,'resources');
+const desktopDirectory=app.isPackaged?path.join(resources,'desktop'):path.join(root,'build','desktop');
+const desktopUi=app.isPackaged?path.join(resources,'video'):uiRoot;
 const engineRoot=app.isPackaged?path.join(resources,'app.asar.unpacked'):root;
 const validationDir=process.env.WINPLAY_TEST_OUTPUT||path.join(root,'docs/validation');
 const native=app.isPackaged?path.join(resources,'native','WinPlay.Platform.exe'):path.join(root,'build/native/WinPlay.Platform.exe');
@@ -33,11 +36,12 @@ let wired={status:'idle',count:0},wiredScan,wiredPreparation,usbMonitor,autoUsbP
 const wiredPreparingMessage='正在准备有线CarPlay，请等本次准备完成后重试。';
 const wiredRecoveryMessage='上次USB网卡准备未完成恢复，已暂停新的模式切换。重复确认信任无法恢复USB网卡。';
 const wiredMuxMessage='Windows已识别iPhone，正在等待Apple设备服务重新列出手机。';
-let videoClosePromptOpen=false,closePromptOpen=false,connectionEpoch=0,reconnecting=false;
+let desktop,desktopReady=false,modelReady=false,desktopStarted=false,desktopTimeout,nextVideoId=0;
+let videoClosePromptOpen=false,connectionEpoch=0,reconnecting=false;
 let settings={...defaults},main,video,engine,lastConfig,pendingFrames=[],videoReady=false,videoSized=false,videoDecoded=false,pendingVideoSettings,videoPixelSize,videoDisplayId,videoSizingTimer,running=false,closing=false;let diagnostics=[],stats={requested:60,attempt:60,receivedFps:0,decodedFps:0};
 function t(text){return I18n.translate(text,settings.language,app.getLocale())}
 function dialogText(options){const o={...options};for(const key of ['title','message','detail','checkboxLabel'])if(typeof o[key]==='string')o[key]=t(o[key]);if(o.buttons)o.buttons=o.buttons.map(t);return o}
-async function promptUpdate(){if(selfTest||closing||!main||main.isDestroyed()||updatePromptOpen||!updates?.shouldNotify())return;updatePromptOpen=true;updates.markNotified();try{const r=updates.state().release,download=r.installer||r.page,choice=await dialog.showMessageBox(main,dialogText({type:'info',title:'发现新版本',message:t('发现新版：'+r.version),buttons:[r.installer?'下载更新':'查看发行说明','稍后'],defaultId:1,cancelId:1,noLink:true}));if(choice.response===0&&!closing)await shell.openExternal(download)}finally{updatePromptOpen=false}}
+async function promptUpdate(){if(selfTest||closing||!main||main.isDestroyed()||updatePromptOpen||!updates?.shouldNotify())return;updatePromptOpen=true;updates.markNotified();try{const r=updates.state().release,download=r.installer||r.page,choice=await dialog.showMessageBox(dialogText({type:'info',title:'发现新版本',message:t('发现新版：'+r.version),buttons:[r.installer?'下载更新':'查看发行说明','稍后'],defaultId:1,cancelId:1,noLink:true}));if(choice.response===0&&!closing)await shell.openExternal(download)}finally{updatePromptOpen=false}}
 function save(value=settings){fs.mkdirSync(dataDir,{recursive:true});const file=path.join(dataDir,'settings.dpapi');fs.writeFileSync(file+'.new',safeStorage.encryptString(JSON.stringify(value)));fs.renameSync(file+'.new',file)}
 function load(){try{diagnostics=redactDiagnostics(JSON.parse(fs.readFileSync(path.join(dataDir,'diagnostics.json'),'utf8'))).slice(-1000)}catch{}try{const saved=JSON.parse(safeStorage.decryptString(fs.readFileSync(path.join(dataDir,'settings.dpapi'))));settings={...defaults};for(const key of Object.keys(defaults))if(typeof saved[key]===typeof defaults[key])settings[key]=saved[key];save()}catch{}}
 function send(type,payload={}){if(type==='now-playing')systemMedia?.update(payload.state,payload.artChanged);else if(type==='position')systemMedia?.position(payload.positionMs);else if(type==='stopped')systemMedia?.clear();if(main&&!main.isDestroyed())main.webContents.send('event',{type,...payload})}
@@ -47,15 +51,109 @@ let updateStartupTimer,updateIntervalTimer;
 function checkAutomaticUpdate(notify=false){if(closing)return;updates.check({automatic:true,force:true}).then(value=>{if(notify&&value.automatic&&value.status==='发现新版本')promptUpdate().catch(()=>{})}).catch(()=>{})}
 function startUpdateChecks(){updateStartupTimer=setTimeout(()=>{if(closing)return;checkAutomaticUpdate(true);updateIntervalTimer=setInterval(()=>checkAutomaticUpdate(false),AUTO_CHECK_INTERVAL_MS);updateIntervalTimer.unref?.()},5000);updateStartupTimer.unref?.()}
 function log(status,detail='',diagnosticOnly=false){const entry={time:new Date().toISOString(),attempt:diagnosticAttempt||undefined,elapsedMs:diagnosticStarted?Date.now()-diagnosticStarted:undefined,status:redactText(status)||'应用状态',detail:redactText(detail)||''};diagnostics.push(entry);diagnostics=diagnostics.slice(-1000);if(!diagnosticWriteTimer)diagnosticWriteTimer=setTimeout(flushDiagnostics,250);send(diagnosticOnly||status.startsWith('连接诊断：')||status.startsWith('网络发现：')||['控制请求','流协商','控制命令','事件通道已连接','建立iAP网络链路','iAP网络数据通道已连接','视频接收端口已就绪','视频TCP通道已连接','音频运行统计','视频运行统计','网络接收端已就绪','网络控制连接已到达'].includes(status)?'diagnostic':'status',entry)}
-function restoreMain(){if(!main||main.isDestroyed())return;main.setSkipTaskbar(false);main.restore();main.show();main.focus()}
-function hideMain(){if(!main||main.isDestroyed())return;main.setSkipTaskbar(true);main.hide()}
-function hideVideo(){if(!video||video.isDestroyed())return;videoHidden=true;video.setSkipTaskbar(true);video.hide()}
-function minimizeVideo(){if(!video||video.isDestroyed())return;videoHidden=true;video.setSkipTaskbar(false);video.minimize()}
-function restoreVideo(){if(!video||video.isDestroyed()||!videoSized||!videoDecoded)return;videoHidden=false;video.setSkipTaskbar(false);video.restore();video.show();video.focus()}
+function restoreMain(){
+ if(!main||main.isDestroyed())return;
+ if(desktop){desktop.send({type:'restore'});return}
+ main.setSkipTaskbar(false);main.restore();main.show();main.focus();
+}
+function hideMain(){
+ if(!main||main.isDestroyed())return;
+ if(desktop){setMainFocus(false);desktop.send({type:'hide'});return}
+ main.setSkipTaskbar(true);main.hide();
+}
+function minimizeVideo(){
+ if(!video||video.isDestroyed())return;
+ videoHidden=true;
+ if(!desktop)video.setSkipTaskbar(false);
+ video.minimize();
+}
+function restoreVideo(){
+ if(!video||video.isDestroyed()||!videoSized||!videoDecoded)return;
+ videoHidden=false;
+ if(desktop){video.show();return}
+ video.setSkipTaskbar(false);video.restore();video.show();video.focus();
+}
 function updateTray(){tray?.setContextMenu(Menu.buildFromTemplate([{label:t('显示WinPlay'),click:restoreMain},{label:t('显示CarPlay'),enabled:!!video&&!video.isDestroyed(),click:restoreVideo},{type:'separator'},{label:t(running||passiveReconnect.active?'停止接收':'启动接收'),click:()=>{if(running||passiveReconnect.active){stop();log('接收已停止')}else if(!authExists())log('缺少认证文件','请先在关于页导入认证文件');else start().catch(e=>log('启动接收失败',e.message))}},{type:'separator'},{label:t('退出WinPlay'),click:()=>app.quit()}]))}
 function createTray(){tray=new Tray(path.join(resources,'icons','winplay.ico'));tray.setToolTip('WinPlay');tray.on('click',restoreMain);tray.on('double-click',restoreMain);updateTray()}
-// Give the Windows taskbar an explicit icon before the window becomes visible.
-function createMain(){const icon=path.join(resources,'icons','winplay.ico');main=new BrowserWindow({width:900,height:650,minWidth:900,minHeight:560,show:false,backgroundColor:nativeTheme.shouldUseDarkColors?'#171717':'#ffffff',title:'WinPlay',autoHideMenuBar:true,icon,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});main.setAppDetails({appId,appIconPath:icon,appIconIndex:0});if(!selfTest)main.show();bindPeripheralWindow(main);main.loadFile(path.join(uiRoot,'index.html'));main.on('close',async event=>{if(closing)return;event.preventDefault();if(closePromptOpen)return;closePromptOpen=true;try{const choice=await chooseCloseBehavior(settings.closeBehavior,()=>dialog.showMessageBox(main,dialogText({type:'question',title:'关闭WinPlay',message:'关闭主窗口时要执行什么操作？',detail:'最小化到托盘会保持CarPlay连接；退出会停止接收。',buttons:['退出WinPlay','最小化到托盘','取消'],defaultId:1,cancelId:2,checkboxLabel:'不再提示',checkboxChecked:false,noLink:true})));if(choice.remember){settings.closeBehavior=choice.remember;save();send('close-behavior',{value:choice.remember})}if(choice.action==='minimize')hideMain();else if(choice.action==='exit')app.quit()}finally{closePromptOpen=false}});main.webContents.setWindowOpenHandler(()=>({action:'deny'}));main.webContents.on('will-navigate',e=>e.preventDefault())}
+function desktopFailure(reason){
+ if(closing)return;
+ clearTimeout(desktopTimeout);
+ // The host can have user input in memory. Do not log its raw stderr.
+ const code=String(reason).match(/^(exit -?[0-9]+|E[A-Z0-9_]+|timeout|renderer|load)/)?.[0]||'startup';
+ log('WinUI窗口启动或运行失败',code,true);
+ dialog.showErrorBox('WinPlay',t('无法启动WinUI窗口，请重新安装WinPlay。')+' ('+code+')');
+ app.quit();
+}
+function setMainFocus(focused){
+ if(main.desktopFocused===focused)return;
+ main.desktopFocused=focused;
+ if(!focused)peripheralInput.releaseSource(main.webContents.id);
+ if(modelReady)send('desktopAction',{action:{type:'focus',focused}});
+}
+function initDesktop(){
+ if(modelReady&&desktopReady)send('desktopAction',{action:{type:'init',focused:main.desktopFocused}});
+}
+function handleDesktopMessage(action){
+ if(closing||!action||typeof action.type!=='string')return;
+ switch(action.type){
+  case 'ready':
+   desktopReady=true;
+   initDesktop();
+   break;
+  case 'focus':
+   setMainFocus(action.focused===true);
+   break;
+  case 'closeMain':
+   if(!['exit','minimize'].includes(action.action))return;
+   if(action.remember===true){
+    const next={...settings,closeBehavior:action.action};
+    try{save(next);settings=next;send('close-behavior',{value:action.action})}
+    catch{log('关闭窗口偏好保存失败','',true)}
+   }
+   if(action.action==='exit')app.quit();else hideMain();
+   break;
+  case 'click':case 'change':case 'input':case 'rotate':case 'press':case 'navigate':case 'details':
+   if(modelReady)send('desktopAction',{action});
+   break;
+  case 'videoReady':case 'videoInput':case 'videoFocus':case 'videoStop':case 'videoError':
+   if(video&&!video.isDestroyed()&&video.id===action.id)handleDesktopVideo(action);
+   break;
+ }
+}
+ipcMain.on('desktop',(event,message)=>{
+ if(!desktop||closing||event.sender!==main?.webContents||!modelReady)return;
+ if(message?.type!=='settings'&&message?.type!=='navigate')return;
+ desktop.send(message);
+ if(message.type==='settings'&&!desktopStarted){
+  // MainWindow reveals itself on its first model. Queue any USB startup
+  // afterwards so that the decoded CarPlay surface always remains on top.
+  desktopStarted=true;
+  clearTimeout(desktopTimeout);
+  startUpdateChecks();
+  usbMonitor=setInterval(checkAutomaticUsb,1500);usbMonitor.unref();
+  checkAutomaticUsb().catch(()=>{});
+ }
+});
+function createMain(){
+ const icon=path.join(resources,'icons','winplay.ico');
+ // The renderer owns media and settings only. WinUI owns all visible windows.
+ main=new BrowserWindow({width:900,height:650,show:false,skipTaskbar:!selfTest,title:'WinPlay',autoHideMenuBar:true,icon,
+  webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
+ main.setAppDetails({appId,appIconPath:icon,appIconIndex:0});
+ bindPeripheralWindow(main);
+ main.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+ main.webContents.on('will-navigate',e=>e.preventDefault());
+ if(!selfTest){
+  main.desktopFocused=false;
+  main.webContents.on('did-finish-load',()=>{modelReady=true;initDesktop()});
+  main.webContents.on('render-process-gone',()=>desktopFailure('renderer'));
+  desktopTimeout=setTimeout(()=>desktopFailure('timeout'),30000);
+  desktop=launchDesktop({directory:desktopDirectory,icon,uiDir:desktopUi,
+   language:I18n.resolveLanguage(settings.language,app.getLocale()),dark:nativeTheme.shouldUseDarkColors,
+   onMessage:handleDesktopMessage,onFailure:desktopFailure});
+ }
+ main.loadFile(path.join(uiRoot,'index.html')).catch(()=>desktopFailure('load'));
+}
 function selectedDisplay(config=settings){return screen.getAllDisplays().find(d=>d.id===config.displayId)||screen.getPrimaryDisplay()}
 function nativeMonitorFailure(error,stderr,elapsedMs,reason='process-failed'){
  const detail={stage:'monitors',reason,elapsedMs:Math.max(0,Math.round(elapsedMs))};
@@ -100,6 +198,56 @@ async function refreshDisplayCapabilities(isCurrent=()=>true){
  if(!isCurrent())return;
  const result=displayCapabilities();send('display-capabilities',result);return result;
 }
+function nativeVideoLayout(physical,size){
+ return {...size,x:physical.x+Math.round((physical.width-size.width)/2),y:physical.y+Math.round((physical.height-size.height)/2)};
+}
+function createVideo(config=pendingVideoSettings||settings){
+ if(video&&!video.isDestroyed())return;
+ if(selfTest)return createSelfTestVideo(config);
+ const target=selectedDisplay(config),physical=displayPixels(target);
+ videoPixelSize=presentationSize(config,target,physical);
+ videoDisplayId=target.id;
+ videoReady=videoSized=videoDecoded=videoHidden=videoInputReady=false;
+ video=createVideoSurface(desktop,++nextVideoId,{
+  ...nativeVideoLayout(physical,videoPixelSize),
+  language:I18n.resolveLanguage(settings.language,app.getLocale()),
+  icon:path.join(resources,'icons','winplay.ico'),uiDir:desktopUi
+ });
+ updateTray();
+}
+function videoHostReady(){
+ videoReady=true;
+ sendSimulationMouseSettings();
+ video.webContents.send('event',{type:'peripheral-state',...peripheralInput.snapshot()});
+ if(lastConfig)video.webContents.send('event',lastConfig);
+ for(const frame of pendingFrames)video.webContents.send('event',frame);
+ pendingFrames=[];
+}
+function handleDesktopVideo(action){
+ switch(action.type){
+  case 'videoReady':
+   if(videoReady)return;
+   videoSized=true;
+   videoHostReady();
+   break;
+  case 'videoFocus':
+   video.focused=action.focused===true;
+   if(video.focused)videoHidden=false;
+   else peripheralInput.releaseSource(video.webContents.id);
+   break;
+  case 'videoInput':
+   if(videoReady&&action.message&&typeof action.message.command==='string')handleInput({sender:video.webContents},action.message);
+   break;
+  case 'videoStop':
+   stop();
+   break;
+  case 'videoError':
+   log('画面窗口启动失败',String(action.reason||'WebView2').slice(0,120));
+   stop();
+   break;
+ }
+}
+// Legacy Chromium window fixtures are used only for --self-test and --window-self-test.
 function applyVideoFrame(current,requested,callback){
  const handle=current.getNativeWindowHandle().readBigUInt64LE().toString();
  execFile(native,['window-frame',handle,String(requested.width),String(requested.height),requested.strictPixels?'strict':'fit'],{windowsHide:true,timeout:5000},callback);
@@ -165,7 +313,7 @@ function alignVideoContent(current){
  const fittedHeight=Math.max(1,Math.round(fittedWidth/ratio));
  if(Math.abs(width-fittedWidth)>1||Math.abs(height-fittedHeight)>1)current.setBounds({...outer,width:outer.width+fittedWidth-width,height:outer.height+fittedHeight-height});
 }
-function createVideo(config=pendingVideoSettings||settings){if(video&&!video.isDestroyed())return;const target=selectedDisplay(config),size=presentationSize(config,target,displayPixels(target)),bounds=dipVideoBounds(target,size);videoPixelSize=size;videoDisplayId=target.id;videoReady=false;videoSized=false;videoDecoded=false;videoHidden=false;
+function createSelfTestVideo(config){const target=selectedDisplay(config),size=presentationSize(config,target,displayPixels(target)),bounds=dipVideoBounds(target,size);videoPixelSize=size;videoDisplayId=target.id;videoReady=false;videoSized=false;videoDecoded=false;videoHidden=false;
  video=new BrowserWindow({...bounds,resizable:false,maximizable:false,fullscreenable:false,frame:!size.fullScreen,thickFrame:true,roundedCorners:false,title:'WinPlay · CarPlay',icon:path.join(resources,'icons','winplay.ico'),show:false,backgroundColor:'#000000',autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
  bindPeripheralWindow(video);
  videoInputReady=false;
@@ -186,7 +334,7 @@ function createVideo(config=pendingVideoSettings||settings){if(video&&!video.isD
  updateTray();video.on('minimize',()=>{videoHidden=true});video.on('restore',()=>{videoHidden=false});video.setMenu(null);video.webContents.setVisualZoomLevelLimits(1,1);video.webContents.on('before-input-event',(event,input)=>{if(input.type==='keyDown'&&input.key==='Escape'){event.preventDefault();minimizeVideo()}if((input.control||input.meta)&&['+','-','=','0'].includes(input.key))event.preventDefault()});setVideoPixels();
  video.on('close',async event=>{if(closing||!(running||reconnecting))return;event.preventDefault();if(videoClosePromptOpen)return;videoClosePromptOpen=true;const current=video,epoch=connectionEpoch;try{const choice=await dialog.showMessageBox(current,dialogText({type:'question',title:'断开CarPlay',message:'您确定要断开与iPhone的连接吗？',detail:'断开后将关闭CarPlay画面，并停止接收。',buttons:['断开连接','取消'],defaultId:1,cancelId:1,noLink:true}));if(choice.response===0&&video===current&&!current.isDestroyed()&&connectionEpoch===epoch)stop()}catch(e){if(video===current&&!current.isDestroyed())log('断开确认无法显示',e.message)}finally{videoClosePromptOpen=false}});
  video.loadFile(path.join(uiRoot,'video.html'));video.on('closed',()=>{video=undefined;videoReady=false;videoSized=false;videoDecoded=false;updateTray();if((running||reconnecting)&&!closing)stop()});video.webContents.setWindowOpenHandler(()=>({action:'deny'}));video.webContents.on('will-navigate',e=>e.preventDefault());
- video.webContents.on('did-finish-load',()=>{videoReady=true;video.webContents.setZoomFactor(1);video.webContents.send('event',{type:'video-viewport',width:videoPixelSize.width,height:videoPixelSize.height,fullScreen:videoPixelSize.fullScreen,strictPixels:videoPixelSize.strictPixels});sendSimulationMouseSettings();video.webContents.send('event',{type:'peripheral-state',...peripheralInput.snapshot()});if(lastConfig)video.webContents.send('event',lastConfig);for(const frame of pendingFrames)video.webContents.send('event',frame);pendingFrames=[]})
+ video.webContents.on('did-finish-load',()=>{video.webContents.setZoomFactor(1);video.webContents.send('event',{type:'video-viewport',width:videoPixelSize.width,height:videoPixelSize.height,fullScreen:videoPixelSize.fullScreen,strictPixels:videoPixelSize.strictPixels});videoHostReady()})
 }
 function closeVideo(){resetVideoInput();videoReady=false;videoDecoded=false;pendingFrames=[];lastConfig=undefined;if(video&&!video.isDestroyed()){const win=video;video=undefined;win.destroy()}updateTray()}
 function worker(connectionType){const entry=connectionType==='wired'?'src/wired/receiver.cjs':'build/engine/run.js';return fork(path.join(engineRoot,entry),[],{execPath:runtime,execArgv:[],windowsHide:true,stdio:['ignore','ignore','ignore','ipc'],serialization:'advanced',env:{...process.env,WINPLAY_DATA:dataDir,WINPLAY_NATIVE:native,WINPLAY_RESOURCES:resources}})}
@@ -278,7 +426,7 @@ function handlePeripheralInput(sender,message){
  const disabledMapping=fromVideo&&(message.action==='rotate'&&!settings.wheelAsKnob||message.action==='back'&&!settings.simulationBackEnabled);
  peripheralInput.handle({
   id:sender.id,kind:fromVideo?'video':'main',
-  focused:!!window?.isFocused()&&!disabledMapping,frameReady:!fromVideo||videoInputReady
+  focused:(window?.desktopFocused??!!window?.isFocused())&&!disabledMapping,frameReady:!fromVideo||videoInputReady
  },message);
 }
 let sessionEstablished=false,videoRecovering=false,reconnectConfig,retiringReceiver;
@@ -431,25 +579,29 @@ ipcMain.handle('call',async(event,op,arg)=>{checkSender(event);try{switch(op){
  case 'bluetooth':return await new Promise(resolve=>execFile(native,['list'],{windowsHide:true,timeout:15000},(error,out,err)=>{if(error)return resolve({ok:false,error:err||'蓝牙设备枚举失败'});try{resolve({ok:true,...JSON.parse(out)})}catch{resolve({ok:false,error:'蓝牙枚举响应无效'})}}));
  case 'settings-hotspot':await shell.openExternal('ms-settings:network-mobilehotspot');return {ok:true};
  case 'settings-bluetooth':await shell.openExternal('ms-settings:bluetooth');return {ok:true};
- case 'import-auth':{if(running)throw new Error('请先停止接收再导入认证材料');const selection=await dialog.showOpenDialog(main,{title:t('选择identity.pk8与certificate.p7b'),filters:[{name:t('认证文件'),extensions:['pk8','p7b']}],properties:['openFile','multiSelections']});if(selection.canceled)return {ok:false,error:'已取消导入'};const keys=selection.filePaths.filter(file=>path.extname(file).toLowerCase()==='.pk8'),certs=selection.filePaths.filter(file=>path.extname(file).toLowerCase()==='.p7b');if(keys.length!==1||certs.length!==1)throw Error('请选择一个identity.pk8和一个certificate.p7b');const key={filePaths:keys},cert={filePaths:certs};const keyBytes=fs.readFileSync(key.filePaths[0]),certBytes=fs.readFileSync(cert.filePaths[0]);if(keyBytes.length>16384||certBytes.length>1024*1024)throw new Error('认证文件大小不合理');return await new Promise(resolve=>{const p=worker();const timer=setTimeout(()=>{p.kill();resolve({ok:false,error:'认证导入超时'})},15000);p.on('message',m=>{if(m.type==='auth-imported'){clearTimeout(timer);resolve({ok:true})}if(m.type==='status'){clearTimeout(timer);resolve({ok:false,error:m.status})}});p.on('error',()=>{clearTimeout(timer);resolve({ok:false,error:'认证导入进程无法启动'})});p.send({command:'import-auth',key:keyBytes,cert:certBytes})});}
- case 'export-diagnostics':{const destination=await dialog.showSaveDialog(main,{title:t('导出日志'),defaultPath:'WinPlay-'+app.getVersion()+'-diagnostics.json',filters:[{name:'JSON',extensions:['json']}]});if(destination.canceled)return {ok:false,error:'已取消导出'};fs.writeFileSync(destination.filePath,JSON.stringify({version:app.getVersion(),platform:process.platform,metrics:stats,authenticationImported:authExists(),messages:redactDiagnostics(diagnostics)},null,2));return {ok:true};}
+ case 'import-auth':{if(running)throw new Error('请先停止接收再导入认证材料');const selection=await dialog.showOpenDialog({title:t('选择identity.pk8与certificate.p7b'),filters:[{name:t('认证文件'),extensions:['pk8','p7b']}],properties:['openFile','multiSelections']});if(selection.canceled)return {ok:false,error:'已取消导入'};const keys=selection.filePaths.filter(file=>path.extname(file).toLowerCase()==='.pk8'),certs=selection.filePaths.filter(file=>path.extname(file).toLowerCase()==='.p7b');if(keys.length!==1||certs.length!==1)throw Error('请选择一个identity.pk8和一个certificate.p7b');const key={filePaths:keys},cert={filePaths:certs};const keyBytes=fs.readFileSync(key.filePaths[0]),certBytes=fs.readFileSync(cert.filePaths[0]);if(keyBytes.length>16384||certBytes.length>1024*1024)throw new Error('认证文件大小不合理');return await new Promise(resolve=>{const p=worker();const timer=setTimeout(()=>{p.kill();resolve({ok:false,error:'认证导入超时'})},15000);p.on('message',m=>{if(m.type==='auth-imported'){clearTimeout(timer);resolve({ok:true})}if(m.type==='status'){clearTimeout(timer);resolve({ok:false,error:m.status})}});p.on('error',()=>{clearTimeout(timer);resolve({ok:false,error:'认证导入进程无法启动'})});p.send({command:'import-auth',key:keyBytes,cert:certBytes})});}
+ case 'export-diagnostics':{const destination=await dialog.showSaveDialog({title:t('导出日志'),defaultPath:'WinPlay-'+app.getVersion()+'-diagnostics.json',filters:[{name:'JSON',extensions:['json']}]});if(destination.canceled)return {ok:false,error:'已取消导出'};fs.writeFileSync(destination.filePath,JSON.stringify({version:app.getVersion(),platform:process.platform,metrics:stats,authenticationImported:authExists(),messages:redactDiagnostics(diagnostics)},null,2));return {ok:true};}
  default:throw new Error('未知操作');}}catch(e){return {ok:false,error:e.message,...(e.code==='physical-pixels-unavailable'?{code:e.code}:{})}}});
 const testInputs=[];
-ipcMain.on('input',(event,msg)=>{checkSender(event);if(selfTest&&msg.command==='touch')testInputs.push(msg);const allowed=['touch','media','seek','mic','video-ack','video-recover','request-keyframe'];if(allowed.includes(msg.command))command(msg);if(msg.command==='siri'||msg.command==='knob')handlePeripheralInput(event.sender,msg);
+ipcMain.on('input',(event,msg)=>{checkSender(event);handleInput(event,msg)});
+function handleInput(event,msg){
+ if(selfTest&&msg.command==='touch')testInputs.push(msg);const allowed=['touch','media','seek','mic','video-ack','video-recover','request-keyframe'];if(allowed.includes(msg.command))command(msg);if(msg.command==='siri'||msg.command==='knob')handlePeripheralInput(event.sender,msg);
  if(msg.command==='video-input-ready'&&event.sender===video?.webContents&&Number.isSafeInteger(msg.generation)&&msg.generation===videoInputGeneration)videoInputReady=true;
  if(msg.command==='mic-state'&&event.sender===main?.webContents&&microphoneStream!==undefined&&msg.id===microphoneStream&&['capturing','error'].includes(msg.status))peripheralInput.updateMicState(engine,msg.status);
- if(msg.command==='decoded'){stats.decodedFps=msg.fps;stats.decodedWidth=msg.width;stats.decodedHeight=msg.height;send('metrics',stats)}if(msg.command==='video-size'&&video&&!video.isDestroyed()&&Number.isInteger(msg.width)&&Number.isInteger(msg.height)&&msg.width>=1&&msg.height>=1&&msg.width<=16384&&msg.height<=16384){video.videoAspectRatio=msg.width/msg.height;if(!videoPixelSize?.strictPixels){alignVideoContent(video)}}if(msg.command==='video-visible'&&video&&!video.isDestroyed()&&event.sender===video.webContents){
+ if(msg.command==='decoded'){stats.decodedFps=msg.fps;stats.decodedWidth=msg.width;stats.decodedHeight=msg.height;send('metrics',stats)}if(msg.command==='video-size'&&selfTest&&video&&!video.isDestroyed()&&Number.isInteger(msg.width)&&Number.isInteger(msg.height)&&msg.width>=1&&msg.height>=1&&msg.width<=16384&&msg.height<=16384){video.videoAspectRatio=msg.width/msg.height;if(!videoPixelSize?.strictPixels){alignVideoContent(video)}}if(msg.command==='video-visible'&&video&&!video.isDestroyed()&&event.sender===video.webContents){
  if(!videoDecoded){
   const {width,height}=msg;
   const dimensions=Number.isInteger(width)&&Number.isInteger(height)&&width>0&&height>0&&width<=16384&&height<=16384?{width,height}:{};
   log('连接诊断：画面首帧已绘制',JSON.stringify(dimensions),true);
   if(engine?.selectedUsb&&settings.lastUsb!==engine.selectedUsb){settings.lastUsb=engine.selectedUsb;try{save()}catch(error){log('连接诊断：偏好保存失败',error.message,true)}}
  }
+ const firstPaint=!videoDecoded;
  videoDecoded=true;
- if((!selfTest||windowSelfTest)&&videoSized&&!videoHidden){video.show();video.focus()}
-}if(msg.command==='video-minimize'&&video&&!video.isDestroyed())minimizeVideo();if(msg.command==='video-close'&&video&&!video.isDestroyed())video.close();if(msg.command==='video-recovery'&&event.sender===video?.webContents){resetVideoInput(videoInputGeneration);log('视频解码恢复',String(msg.reason).slice(0,200))}if(msg.command==='decode-error'){log('视频解码失败',msg.reason);stop()}if(msg.command==='audio-diagnostic')log('音频运行统计',String(msg.reason).slice(0,800));if(msg.command==='audio-error')log('音频处理需要检查',String(msg.reason).slice(0,200),msg.source==='microphone')});
-app.on('before-quit',()=>{closing=true;clearTimeout(updateStartupTimer);clearInterval(updateIntervalTimer);clearInterval(usbMonitor);stop();systemMedia?.close();tray?.destroy();tray=undefined;flushDiagnostics()});
-app.whenReady().then(async()=>{fs.mkdirSync(dataDir,{recursive:true});load();await refreshDisplayCapabilities();if(windowSelfTest){runWindowSelfTest().catch(error=>{fs.mkdirSync(validationDir,{recursive:true});fs.writeFileSync(path.join(validationDir,'window-failure.txt'),error.stack);closing=true;app.exit(1)});return}if(selfTest)settings.language='zh-Hans';updates=new Updates({version:app.getVersion(),dataDir,onChange:value=>send('updates',{updates:value})});nativeTheme.themeSource=settings.theme;session.defaultSession.setPermissionRequestHandler((wc,permission,cb)=>cb(wc.id===main?.webContents.id&&permission==='media'));session.defaultSession.setPermissionCheckHandler((wc,permission)=>wc?.id===main?.webContents.id&&permission==='media');nativeTheme.on('updated',()=>send('appearance',{dark:nativeTheme.shouldUseDarkColors}));const displayChanged=()=>{++nativeMonitorEpoch;nativeMonitors=[];clearTimeout(videoSizingTimer);videoSizingTimer=setTimeout(async()=>{try{await refreshDisplayCapabilities();if(!video||video.isDestroyed())return;const target=screen.getAllDisplays().find(d=>d.id===videoDisplayId);if(!target)throw Error('显示器已断开');videoPixelSize=presentationSize(pendingVideoSettings||settings,target,displayPixels(target));video.setBounds(dipVideoBounds(target,videoPixelSize));setVideoPixels()}catch(e){log('显示器配置已变化',e.message);stop()}},200)};screen.on('display-metrics-changed',displayChanged);screen.on('display-added',displayChanged);screen.on('display-removed',()=>{if(video&&!video.isDestroyed()&&!screen.getAllDisplays().some(d=>d.id===videoDisplayId)){log('显示器已断开，请重新选择显示位置');stop()}displayChanged()});createMain();createTray();if(!selfTest){usbMonitor=setInterval(checkAutomaticUsb,1500);usbMonitor.unref()}if(!selfTest)main.webContents.once('did-finish-load',startUpdateChecks);systemMedia=new SystemMedia(path.join(app.isPackaged?path.join(resources,'native'):path.join(root,'build/native'),'WinPlay.Media.exe'),m=>{if(['media','seek'].includes(m.command))command(m)},reason=>log('系统媒体同步失败',reason,true));if(selfTest)main.webContents.once('did-finish-load',()=>runSelfTest().catch(e=>{fs.mkdirSync(validationDir,{recursive:true});fs.writeFileSync(path.join(validationDir,'electron-failure.txt'),e.stack);app.exit(1)}))});
+ if(firstPaint&&(!selfTest||windowSelfTest)&&videoSized&&!videoHidden)restoreVideo()
+}if(msg.command==='video-minimize'&&video&&!video.isDestroyed())minimizeVideo();if(msg.command==='video-close'&&selfTest&&video&&!video.isDestroyed())video.close();if(msg.command==='video-recovery'&&event.sender===video?.webContents){resetVideoInput(videoInputGeneration);log('视频解码恢复',String(msg.reason).slice(0,200))}if(msg.command==='decode-error'){log('视频解码失败',msg.reason);stop()}if(msg.command==='audio-diagnostic')log('音频运行统计',String(msg.reason).slice(0,800));if(msg.command==='audio-error')log('音频处理需要检查',String(msg.reason).slice(0,200),msg.source==='microphone')
+}
+app.on('before-quit',()=>{closing=true;clearTimeout(desktopTimeout);clearTimeout(updateStartupTimer);clearInterval(updateIntervalTimer);clearInterval(usbMonitor);stop();desktop?.close();systemMedia?.close();tray?.destroy();tray=undefined;flushDiagnostics()});
+app.whenReady().then(async()=>{fs.mkdirSync(dataDir,{recursive:true});load();await refreshDisplayCapabilities();if(windowSelfTest){runWindowSelfTest().catch(error=>{fs.mkdirSync(validationDir,{recursive:true});fs.writeFileSync(path.join(validationDir,'window-failure.txt'),error.stack);closing=true;app.exit(1)});return}if(selfTest)settings.language='zh-Hans';updates=new Updates({version:app.getVersion(),dataDir,onChange:value=>send('updates',{updates:value})});nativeTheme.themeSource=settings.theme;session.defaultSession.setPermissionRequestHandler((wc,permission,cb)=>cb(wc.id===main?.webContents.id&&permission==='media'));session.defaultSession.setPermissionCheckHandler((wc,permission)=>wc?.id===main?.webContents.id&&permission==='media');nativeTheme.on('updated',()=>send('appearance',{dark:nativeTheme.shouldUseDarkColors}));const displayChanged=()=>{++nativeMonitorEpoch;nativeMonitors=[];clearTimeout(videoSizingTimer);videoSizingTimer=setTimeout(async()=>{try{await refreshDisplayCapabilities();if(!video||video.isDestroyed())return;const target=screen.getAllDisplays().find(d=>d.id===videoDisplayId);if(!target)throw Error('显示器已断开');const physical=displayPixels(target);videoPixelSize=presentationSize(pendingVideoSettings||settings,target,physical);if(desktop)video.layout(nativeVideoLayout(physical,videoPixelSize));else{video.setBounds(dipVideoBounds(target,videoPixelSize));setVideoPixels()}}catch(e){log('显示器配置已变化',e.message);stop()}},200)};screen.on('display-metrics-changed',displayChanged);screen.on('display-added',displayChanged);screen.on('display-removed',()=>{if(video&&!video.isDestroyed()&&!screen.getAllDisplays().some(d=>d.id===videoDisplayId)){log('显示器已断开，请重新选择显示位置');stop()}displayChanged()});createMain();createTray();systemMedia=new SystemMedia(path.join(app.isPackaged?path.join(resources,'native'):path.join(root,'build/native'),'WinPlay.Media.exe'),m=>{if(['media','seek'].includes(m.command))command(m)},reason=>log('系统媒体同步失败',reason,true));if(selfTest)main.webContents.once('did-finish-load',()=>runSelfTest().catch(e=>{fs.mkdirSync(validationDir,{recursive:true});fs.writeFileSync(path.join(validationDir,'electron-failure.txt'),e.stack);app.exit(1)}))});
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function runWindowSelfTest(){
  const result={kind:'targeted Windows taskbar minimize check',electron:process.versions.electron,checks:[]};

@@ -1,37 +1,71 @@
-# Dependencies and downloaded development tools
+# Node.js dependencies, downloaded runtimes and local tools
 /node_modules/
 /tools/
 /resources/node/
+/.cache/
+/coverage/
+*.tsbuildinfo
 
-# Generated build and release files
+# Generated application files, installers and local release notes
 /build/
 /dist/
-/coverage/
-/.cache/
-/native/bin/
-/native/obj/
+/docs/validation/
 /README.preview.html
 /WinPlay-*-Setup-*.exe
 /WinPlay-*-更新日志.md
-*.tsbuildinfo
-*.log
 *.blockmap
 
-# Generated validation output
-/docs/validation/
-
-# Native compiler output from local helper builds
+# Native helpers and WinUI builds. Keep project files, manifests and source visible.
+/native/**/bin/
+/native/**/obj/
+/native/WinUI/publish/
+/native/*.exp
+/native/*.lib
+/native/*.node
 *.obj
 *.pdb
 *.ilk
 *.iobj
 *.ipdb
-/native/*.exp
-/native/*.lib
-/native/*.node
+*.binlog
 
-# Local USB diagnostics and driver preparation state
+# Local application state and WebView2 profiles
 /.local/
+/app-data/
+/data/
+/userData/
+CarPlayWebView/
+*.WebView2/
+*.dpapi
+*.dpapi.*
+settings.json
+settings.json.*
+identity.json
+identity.json.*
+pairings.json
+pairings.json.*
+*.local.json
+
+# Private authentication files and credentials. Packaging is configured separately.
+/resources/authentication/
+/secrets/
+/credentials/
+/.npmrc
+/.netrc
+/_netrc
+.env
+.env.*
+!.env.example
+*.pk8
+*.pk8.*
+*.p7b
+*.p7b.*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# USB driver preparation state and local connection checks
 /WiredUsb/
 /usb-diagnostics/
 live-configs-*.json
@@ -43,77 +77,43 @@ video-window-check*.json
 window-smoke*.json
 window-failure*.txt
 
-# Authentication material and private keys
-/resources/authentication/
-*.pk8
-*.p7b
-*.pem
-*.key
-*.p12
-*.pfx
-*.dpapi
-*.dpapi.*
-
-# Local credentials, settings and pairing records
-.env
-.env.*
-!.env.example
-settings.json
-settings.json.*
-identity.json
-identity.json.*
-pairings.json
-pairings.json.*
-diagnostics.json
-diagnostics.json.*
-/data/
-/app-data/
-
-# Crash dumps, temporary files and editor/OS metadata
-*.dmp
-*.tmp
-*.bak
-/.codex/
-/.idea/
-/.vs/
-*.suo
-*.user
-*.userosscache
-*.sln.docstates
-.DS_Store
-Thumbs.db
-Desktop.ini
-
-# Local assistant/editor state
-AGENTS.md
-AGENTS.local.md
-CLAUDE.local.md
-/.claude/
-/.cursor/
-/.vscode/
-
-# Local connection data and private configuration
-/.npmrc
-/.netrc
-/_netrc
-/secrets/
-/credentials/
-/userData/
-*.local.json
-
-# User reports, screenshots, network captures and performance traces
+# User reports, diagnostic exports, screenshots and traces
 /debug/
 /diagnostics/
 /logs/
+diagnostics.json
+diagnostics.json.*
 WinPlay-*-diagnostics*.json
 WinPlay-*-diagnostics*.zip
 codex-clipboard-*
 屏幕截图*.png
 屏幕截图*.jpg
 屏幕截图*.jpeg
+*.log
+*.dmp
 *.pcap
 *.pcapng
 *.etl
 *.nettrace
 *.heapsnapshot
 *.cpuprofile
+
+# Per-user assistant, IDE and OS files
+AGENTS.md
+AGENTS.local.md
+CLAUDE.local.md
+/.codex/
+/.claude/
+/.cursor/
+/.idea/
+/.vscode/
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+Desktop.ini

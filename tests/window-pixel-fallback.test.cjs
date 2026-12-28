@@ -22,7 +22,7 @@ function fixture(strictPixels=false){
   execFile:(_file,args,_options,callback)=>processes.push({args,callback}),
   log:(...args)=>logs.push(args),stop(){context.stops++}
  };
- vm.createContext(context);vm.runInContext(source.slice(source.indexOf('function applyVideoFrame('),source.indexOf('function createVideo(')),context);
+ vm.createContext(context);vm.runInContext(source.slice(source.indexOf('function applyVideoFrame('),source.indexOf('function createSelfTestVideo(')),context);
  return {context,win,processes,logs,start:()=>context.setVideoPixels()};
 }
 function failHelper(h,stage){

@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let config,running=false,toastTimer,artUrl='',playing={},locale='zh-CN',updateState={},displayItems=[],displayLoading=true,displayRequest=0,displaySaveRequest=0,resolutionChoice,networkRequest=0,networkReadRequest=0,networkReadBusy=false,mediaFormat,displayError='',displayDraft,lastReceiverStatus='';
+let config,running=false,toastTimer,artUrl='',artBlob,playing={},locale='zh-CN',updateState={},displayItems=[],displayLoading=true,displayRequest=0,displaySaveRequest=0,resolutionChoice,networkRequest=0,networkReadRequest=0,networkReadBusy=false,mediaFormat,displayError='',displayDraft,lastReceiverStatus='';
 const logs=[],pendingSaves=new Set(),networkEdits=new Map();
 let networkInfo=null,networkBusy=false;
 let resetPeripheralInput,peripheralSnapshot;
@@ -136,7 +136,7 @@ document.querySelectorAll('.nav').forEach(button=>button.addEventListener('click
 function bindPeripherals(initial){
   const knob=$('knob'),face=$('knob-face'),pressButton=$('knob-press'),voice=$('voice-button'),turnStep=15;
   let angle=0,glowTimer,pressed=null,drag=null,siriPending=false,siriUntil=0,siriTimer,suppressClick=false;
-  const client=new WinPlayPeripheralClient({send:winplay.input,focused:()=>document.hasFocus()&&!document.hidden,
+  const client=new WinPlayPeripheralClient({send:winplay.input,focused:()=>window.winplayDesktop?.focused??(document.hasFocus()&&!document.hidden),
     invalidate(){reset(false);siriPending=false;clearTimeout(siriTimer)},
     change(state){
       if(pressed){const owner=state.selectOwner;if(owner?.source==='main'&&owner.pressId===pressed.pressId)pressed.observed=true;else if(pressed.observed)endPress(false)}
@@ -166,6 +166,12 @@ function bindPeripherals(initial){
   function endDrag(pointerId=drag?.id){if(!drag||drag.id!==pointerId)return;drag=null;knob.removeAttribute('data-dragging');if(knob.hasPointerCapture(pointerId))knob.releasePointerCapture(pointerId)}
   function reset(send=true){endPress(send);endDrag();clearTimeout(glowTimer);knob.removeAttribute('data-turning')}
   resetPeripheralInput=()=>reset();
+  window.addEventListener('winplay-knob',({detail})=>{
+    if(detail.type==='rotate')rotate(detail.steps);
+    else if(detail.down)beginPress({control:pressButton});
+    else endPress();
+  });
+  window.addEventListener('winplay-initial-focus',updateControls);
   window.addEventListener('blur',()=>{reset();updateControls()});window.addEventListener('focus',updateControls);
   window.addEventListener('pagehide',()=>reset());document.addEventListener('visibilitychange',()=>{if(document.hidden)reset();updateControls()});
   voice.addEventListener('keydown',event=>{if((event.key==='Enter'||event.key===' ')&&event.repeat)event.preventDefault()});
@@ -226,7 +232,7 @@ $('donation-close').onclick=()=>$('donation-dialog').close();
 $('donation-paypal').onclick=()=>call('open-donation-paypal');
 function format(ms){const seconds=Math.max(0,Math.floor((ms||0)/1000));return String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0')}
 function metadata(s,artChanged){
-  playing=s;if(artChanged){if(artUrl)URL.revokeObjectURL(artUrl);artUrl=s.artwork?.length?URL.createObjectURL(new Blob([new Uint8Array(s.artwork)],{type:s.artwork[0]===137?'image/png':'image/jpeg'})):'';$('artwork').hidden=!artUrl;if(artUrl)$('artwork').src=artUrl;else $('artwork').removeAttribute('src')}
+  playing=s;if(artChanged){if(artUrl)URL.revokeObjectURL(artUrl);artBlob=s.artwork?.length?new Blob([new Uint8Array(s.artwork)],{type:s.artwork[0]===137?'image/png':'image/jpeg'}):null;artUrl=artBlob?URL.createObjectURL(artBlob):'';$('artwork').hidden=!artUrl;if(artUrl)$('artwork').src=artUrl;else $('artwork').removeAttribute('src')}
   if(s.title)literal('track-title',s.title);else text('track-title','未上报歌名');literal('track-artist',[s.artist,s.album].filter(Boolean).join(' · '));$('seek').max=s.durationMs||1;$('seek').disabled=!s.canSeek||!s.durationMs;position(s.positionMs);
   if('mediaSession' in navigator){if(!navigator.mediaSession.metadata)navigator.mediaSession.metadata=new MediaMetadata();const meta=navigator.mediaSession.metadata;meta.title=s.title;meta.artist=s.artist;meta.album=s.album;if(artChanged)meta.artwork=artUrl?[{src:artUrl,type:s.artwork?.[0]===137?'image/png':'image/jpeg'}]:[];navigator.mediaSession.playbackState=s.playing?'playing':'paused';for(const [name,index] of [['play',1],['pause',2],['previoustrack',5],['nexttrack',4]])navigator.mediaSession.setActionHandler(name,()=>winplay.input({command:'media',index}));try{navigator.mediaSession.setActionHandler('seekto',s.canSeek&&s.durationMs?event=>winplay.input({command:'seek',ms:Math.round(event.seekTime*1000)}):null)}catch{}}
 }
@@ -243,13 +249,14 @@ function renderUpdates(){
 function renderMediaFormat(){if(!mediaFormat)return;const o=mediaFormat;literal('actual-media-format',(o.codec==='pcm'?'PCM/16-bit':o.codec==='aac-lc'?'AAC-LC':o.codec.toUpperCase())+' · '+o.clockRate/1000+'kHz · '+formatText('{channels}声道',{channels:o.channels}))}
 function result(id,source,detail=''){text(id,source);const node=$(id);node._resultDetail=detail;if(detail)node.textContent+='\n'+resultDetail(detail);node.hidden=!source&&!detail}
 winplay.on(message=>{
+  if(message.type==='desktopAction'){window.winplayDesktop?.receive(message.action);return}
   if(message.type==='peripheral-state'&&(!peripheralSnapshot||message.sequence>peripheralSnapshot.sequence))peripheralSnapshot=message;
   const failure=/失败|拒绝|未建立|超时|无法|没有检测|请选择|异常|错误|已断开/;
   if(message.type==='wired')renderWired(message.wired);
   if(message.type==='display-capabilities'&&config){++displayRequest;applyDisplayCapabilities(message)}
   if(message.type==='language'){locale=message.locale||locale;if(config){config.language=message.language||'system';$('language').value=config.language;applyLanguage()}}
   if(message.type==='updates'){updateState=message.updates||{};renderUpdates()}
-  if(message.type==='close-behavior'){if(config)config.closeBehavior=message.value;$('closeBehavior').value=message.value}
+  if(message.type==='close-behavior'){if(config)config.closeBehavior=message.value;$('closeBehavior').value=message.value;window.winplayDesktop?.refresh()}
   if(message.type==='appearance')theme(message.dark);
   if(message.type==='reconnect-wait'){state(true);text('side-status','等待自动重连')}
   if(message.type==='starting')$('lan-guide').hidden=true;

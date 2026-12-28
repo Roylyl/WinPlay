@@ -1,8 +1,10 @@
-# WinPlay1.3.2版本说明
+# WinPlay1.3.3版本说明
 
 WinPlay是Windows上的CarPlay接收端，支持USB直连、本机移动热点和现有局域网，在独立窗口中显示iPhone的CarPlay画面并播放声音。
 
 ## 运行要求与安装
+
+WinPlay适用于Windows10版本2004（内部版本19041）及以上的x64系统。显示CarPlay画面需要[Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download)。
 
 | 连接方式 | 使用条件 |
 | --- | --- |
@@ -12,11 +14,13 @@ WinPlay是Windows上的CarPlay接收端，支持USB直连、本机移动热点�
 
 两种连接方式都需要有权使用的配套认证材料，可在“关于→认证文件”查看或导入。
 
-1.3.2源码构建生成`WinPlay-1.3.2-Setup-x64.exe`，单个离线EXE内置运行组件。已发布安装包见[GitHub发行页](https://github.com/Roylyl/WinPlay/releases/latest)。升级前退出旧版，再运行新版安装包，保留已有设置、认证文件和配对数据。
+1.3.3安装包`WinPlay-1.3.3-Setup-x64.exe`内置.NET8和Windows App SDK运行组件。已发布安装包见[GitHub发行页](https://github.com/Roylyl/WinPlay/releases/latest)。升级前退出旧版，再运行新版安装包，保留已有设置、认证文件和配对数据。
 
 首次安装默认1280×720、最高60fps。普通画面窗口适配屏幕可用空间，并允许拖动边框等比例缩放；严格物理像素显示默认关闭，需成功读取所选显示器的物理尺寸后开启。屏幕原生像素使用全屏窗口化显示。
 
 ## 连接与画面
+
+两个窗口均采用WinUI3。主窗口通过侧栏切换设置页面，使用鼠标时只有点击开关本身才会改变设置。左下角只显示连接指示灯和连接状态，应用版本可在“关于”页查看。CarPlay窗口使用WebView2显示视频，Electron在后台协调接收和音频处理。
 
 在“连接”页选择有线或无线。有线模式使用专用USB NCM网卡传输画面、音频和控制数据，电脑继续使用原有网络上网。“USB接入时自动启动CarPlay”默认开启，也可手动启动接收。准备USB网卡时按提示完成Windows管理员确认。
 
@@ -34,7 +38,7 @@ WinPlay是Windows上的CarPlay接收端，支持USB直连、本机移动热点�
 
 ## Siri与麦克风
 
-点击“触发Siri”发送语音按键，发送期间语音键暂时禁用。主窗口左下角只显示连接指示灯和连接状态，应用版本可在“关于”页查看。
+点击“触发Siri”发送语音按键，发送期间语音键暂时禁用。
 
 麦克风随iPhone协商的音频会话启用，需要Windows授权，并使用“音频”页选定的输入设备。麦克风关闭与错误详情可在“关于”页的诊断日志中查看。
 
